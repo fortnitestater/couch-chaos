@@ -91,11 +91,11 @@ struct Tennis : Classic {
     InitCam(40); hits.assign(N(), 0); stamina.assign(N() + 1, 1.f); heat.assign(N() + 1, 0.f);
     for (int i = 0; i < N(); i++) teamQ[i % 2].push_back(i);
     if (N() == 1) { /* solo: a bot-free practice — the far side is played by an AI ball machine */ }
-    for (int s = 0; s < 4; s++) for (int r = 0; r < 7; r++) for (int k = 0; k < 34; k++) {
-      float u = (k + 0.5f) / 34; Vector3 p;
-      if (s == 0) p = { -18 + u * 36, 1.2f + r * 1.1f, HL + 7 + r * 1.3f }; else if (s == 1) p = { -18 + u * 36, 1.2f + r * 1.1f, -HL - 8 - r * 1.3f };
-      else if (s == 2) p = { -11.5f - r * 1.3f, 1.2f + r * 1.1f, -HL - 4 + u * (2 * HL + 8) }; else p = { 11.5f + r * 1.3f, 1.2f + r * 1.1f, -HL - 4 + u * (2 * HL + 8) };
-      crowd.push_back({ p.x, p.y, p.z, (float)(rand() % 8) });
+    for (int r = 0; r < 7; r++) {
+      float y = 1.2f + r * 1.1f, xw = 11.5f + r * 1.3f, zf = HL + 7 + r * 1.3f, zn = -HL - 8 - r * 1.3f;
+      int ne = (int)((2 * xw - 1.3f) / 1.02f), ns = (int)((zf - zn + 1.3f) / 1.02f);
+      for (int k = 0; k < ne; k++) { float x = -xw + 0.65f + (k + 0.5f) * (2 * xw - 1.3f) / ne; crowd.push_back({ x, y, zf, (float)(rand() % 8) }); crowd.push_back({ x, y, zn, (float)(rand() % 8) }); }
+      for (int k = 0; k < ns; k++) { float z = zn - 0.65f + (k + 0.5f) * (zf - zn + 1.3f) / ns; crowd.push_back({ -xw, y, z, (float)(rand() % 8) }); crowd.push_back({ xw, y, z, (float)(rand() % 8) }); }
     }
     Layout(-1, kit::Msg("🎾", "Smash Tennis", "Get ready…"));
     SetupPoint();
@@ -195,7 +195,7 @@ struct Tennis : Classic {
       if (!toss) bp = Vector3Add(RacketPt(on[hi]), { 0.1f, 1.05f, 0 });
       phase = "rally"; tossT = 0; Hit(hi, 1.0f, 0.3f, true); } else if (k == cine::WIN) WinShot(on[0].team); }
   // ----- officials -----
-  Vector3 JudgePos(int j) { return j == 0 ? Vector3{ DW + 1.1f, 0, -(HL + 3.0f) } : Vector3{ -(DW + 1.1f), 0, HL + 3.0f }; }
+  Vector3 JudgePos(int j) { return j == 0 ? Vector3{ DW + 1.1f, 0, -(HL + 3.0f) } : j == 1 ? Vector3{ -(DW + 1.1f), 0, HL + 3.0f } : j == 2 ? Vector3{ DW + 2.3f, 0, HL * 0.5f } : Vector3{ -(DW + 2.3f), 0, -HL * 0.5f }; }
   void Say(int who, const std::string& shown, const std::string& spoken = "") {
     talker = who; talk = shown; talkT = 1.9f; std::string s = "say:" + (spoken.empty() ? shown : spoken); Sfx(s.c_str());
   }
@@ -538,8 +538,8 @@ struct Tennis : Classic {
       q.headYaw = Clamp(la, -1.2f, 1.2f); q.headPitch = 0.22f + (talkT > 0 && talker == 0 ? 0.07f * sinf(time * 15) : 0);
       if (!DrawPersonPose(q)) DrawToon({ -DW - 1.6f, 2.0f, 0 }, PI / 2, Hex(0xe9ecef), time, 0, 0, 0.8f); }
     // line judges behind each baseline: eyes on the ball, an arm straight out when it's out
-    for (int j = 0; j < 2; j++) {
-      Vector3 jp = JudgePos(j); float yaw = j == 0 ? 0 : PI; Vector3 look = live ? bp : (phase == "var" ? var.at : Vector3{ 0, 0.5f, 0 });
+    for (int j = 0; j < 4; j++) {
+      Vector3 jp = JudgePos(j); float yaw = j == 0 ? 0 : j == 1 ? PI : j == 2 ? -PI / 2 : PI / 2; Vector3 look = live ? bp : (phase == "var" ? var.at : Vector3{ 0, 0.5f, 0 });
       float la = angDiff(yaw, atan2f(look.x - jp.x, look.z - jp.z)); bool pointing = judgeOut == j && judgeT > 0;
       float turn = pointing ? Clamp(la, -1.2f, 1.2f) : 0;
       PersonPose q; q.pos = jp; q.c = Hex(0x1e3a5f); q.hsh = 7 + j * 5; q.height = 1.76f; q.clip = "Idle_Neutral"; q.t = time + j * 1.3f;
@@ -562,32 +562,32 @@ struct Tennis : Classic {
     }
     // stands: concrete terraces down to the ground, padded front walls, ad boards
     lit.Pattern(PAT_STONE);
-    for (int s = 0; s < 4; s++) for (int r = 0; r < 7; r++) {
-      float top = 1.15f + r * 1.1f; Color cc = r % 2 ? Hex(0x737b87) : Hex(0x7f8793);
-      if (s == 0) lit.Draw(prim.cube, TRS({ 0, top / 2, HL + 7 + r * 1.3f }, { 0, 0, 0 }, { 38, top, 1.3f }), cc);
-      else if (s == 1) lit.Draw(prim.cube, TRS({ 0, top / 2, -HL - 8 - r * 1.3f }, { 0, 0, 0 }, { 38, top, 1.3f }), cc);
-      else for (int q = -1; q <= 1; q += 2) lit.Draw(prim.cube, TRS({ (s == 2 ? -1 : 1) * (11.5f + r * 1.3f), top / 2, q * (HL + 4) / 2 }, { 0, 0, 0 }, { 1.3f, top, HL + 4 }), cc);
+    for (int r = 0; r < 7; r++) {
+      float top = 1.15f + r * 1.1f, xw = 11.5f + r * 1.3f, zf = HL + 7 + r * 1.3f, zn = -HL - 8 - r * 1.3f; Color cc = r % 2 ? Hex(0x3b4460) : Hex(0x444d6b);
+      lit.Draw(prim.cube, TRS({ 0, top / 2, zf }, { 0, 0, 0 }, { 2 * xw - 1.3f, top, 1.3f }), cc);   // the far end
+      lit.Draw(prim.cube, TRS({ 0, top / 2, zn }, { 0, 0, 0 }, { 2 * xw - 1.3f, top, 1.3f }), cc);   // the near end
+      for (int s = -1; s <= 1; s += 2) lit.Draw(prim.cube, TRS({ s * xw, top / 2, (zf + zn) / 2 }, { 0, 0, 0 }, { 1.3f, top, zf - zn + 1.3f }), cc);   // the sides, round the corners
     }
     lit.Pattern(PAT_NONE);
     // back walls behind the top rows
+    { const float XB = 11.5f + 7 * 1.3f, ZF = HL + 7 + 7 * 1.3f, ZN = -HL - 8 - 7 * 1.3f;
+      for (int s = -1; s <= 1; s += 2) lit.Draw(prim.cube, TRS({ s * XB, 5.2f, (ZF + ZN) / 2 }, { 0, 0, 0 }, { 0.4f, 10.4f, ZF - ZN + 0.4f }), Hex(0x1f2a48));
+      lit.Draw(prim.cube, TRS({ 0, 5.2f, ZF }, { 0, 0, 0 }, { 2 * XB, 10.4f, 0.4f }), Hex(0x1f2a48));
+      lit.Draw(prim.cube, TRS({ 0, 5.2f, ZN }, { 0, 0, 0 }, { 2 * XB, 10.4f, 0.4f }), Hex(0x1f2a48)); }
+    // the wall round the court: dark navy padding with a white cap, all the way round the side runs
     for (int s = -1; s <= 1; s += 2) {
-      lit.Draw(prim.cube, TRS({ s * (11.5f + 7 * 1.3f), 5.2f, -(HL + 4) / 2 }, { 0, 0, 0 }, { 0.4f, 10.4f, HL + 4 }), Hex(0x2c3e66));
-      lit.Draw(prim.cube, TRS({ s * (11.5f + 7 * 1.3f), 5.2f, (HL + 4) / 2 }, { 0, 0, 0 }, { 0.4f, 10.4f, HL + 4 }), Hex(0x2c3e66));
-    }
-    for (int q = -1; q <= 1; q += 2) lit.Draw(prim.cube, TRS({ q * 9.5f, 5.2f, HL + 7 + 7 * 1.3f }, { 0, 0, 0 }, { 19, 10.4f, 0.4f }), Hex(0x2c3e66));
-    // side stand front walls (dark green padding with a white cap)
-    for (int s = -1; s <= 1; s += 2) for (int q = -1; q <= 1; q += 2) {
-      lit.Draw(prim.cube, TRS({ s * 10.75f, 0.6f, q * (HL + 4) / 2 }, { 0, 0, 0 }, { 0.2f, 1.2f, HL + 4 }), Hex(0x1d4d3a));
-      lit.Draw(prim.cube, TRS({ s * 10.75f, 1.22f, q * (HL + 4) / 2 }, { 0, 0, 0 }, { 0.26f, 0.06f, HL + 4 }), Hex(0xf1f3f5));
+      lit.Draw(prim.cube, TRS({ s * 10.75f, 0.6f, -0.5f }, { 0, 0, 0 }, { 0.2f, 1.2f, 2 * HL + 13 }), Hex(0x14254a));
+      lit.Draw(prim.cube, TRS({ s * 10.75f, 1.22f, -0.5f }, { 0, 0, 0 }, { 0.26f, 0.06f, 2 * HL + 13 }), Hex(0xf1f3f5));
     }
     // roofs over the side stands and the far stand, on steel columns (in panels so they cast shadows)
     for (int s = -1; s <= 1; s += 2) {
-      for (int k = 0; k < 4; k++) {
-        float z = -HL - 4 + (k + 0.5f) * (2 * HL + 8) / 4;
-        lit.Draw(prim.cube, TRS({ s * 17.2f, 11.2f, z }, { 0, 0, s * 0.12f }, { 11.5f, 0.3f, (2 * HL + 8) / 4 + 0.02f }), Hex(0xe9ecef));
-        lit.Draw(prim.cube, TRS({ s * 17.2f, 11.0f, z }, { 0, 0, s * 0.12f }, { 11.4f, 0.12f, (2 * HL + 8) / 4 }), Hex(0x495057));
+      const float Z0 = -HL - 16.5f, ZL = 2 * HL + 32.5f;
+      for (int k = 0; k < 6; k++) {
+        float z = Z0 + (k + 0.5f) * ZL / 6;
+        lit.Draw(prim.cube, TRS({ s * 17.2f, 11.2f, z }, { 0, 0, s * 0.12f }, { 11.5f, 0.3f, ZL / 6 + 0.02f }), Hex(0xe9ecef));
+        lit.Draw(prim.cube, TRS({ s * 17.2f, 11.0f, z }, { 0, 0, s * 0.12f }, { 11.4f, 0.12f, ZL / 6 }), Hex(0x495057));
       }
-      for (int k = 0; k < 5; k++) lit.Draw(prim.cyl, TRS({ s * 20.9f, 0, -HL - 4 + k * (2 * HL + 8) / 4 }, { 0, 0, 0 }, { 0.35f, 11.6f, 0.35f }), Hex(0xadb5bd));
+      for (int k = 0; k < 7; k++) lit.Draw(prim.cyl, TRS({ s * 20.9f, 0, Z0 + k * ZL / 6 }, { 0, 0, 0 }, { 0.35f, 11.6f, 0.35f }), Hex(0xadb5bd));
     }
     for (int k = 0; k < 3; k++) lit.Draw(prim.cube, TRS({ -12.7f + k * 12.7f, 11.2f, HL + 12 }, { -0.12f, 0, 0 }, { 12.72f, 0.3f, 10.5f }), Hex(0xe9ecef));
     // floodlight towers on the corners: steel masts with banks of lamps
@@ -611,7 +611,7 @@ struct Tennis : Classic {
       lit.noRec = nr; }
     float ex = phase == "point" ? 1.f : 0.25f;
     if (!crowdMesh.vertexCount) { std::vector<Vector4> seats; for (auto& c : crowd) seats.push_back({ c.x, c.y - 0.05f, c.z, atan2f(-c.x, -c.z) }); crowdMesh = BuildCrowd(seats, 7); }
-    DrawProp(crowdMesh, MatrixTranslate(0, fabsf(sinf(time * 7)) * 0.05f * ex, 0));
+    { bool nr = lit.noRec; lit.noRec = true; DrawProp(crowdMesh, MatrixTranslate(0, fabsf(sinf(time * 7)) * 0.05f * ex, 0)); lit.noRec = nr; }
     // LED ad boards: the other Couch Chaos games, scrolling round the court like a real tour event
     if (adTex.id) {
       float bw = 2 * DW + 6, u = fmodf(time * 0.018f, 1.f);

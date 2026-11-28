@@ -183,7 +183,7 @@ struct Bowling : Classic {
       lanes.push_back(L);
     }
     Layout(-1, kit::Msg("🎳", "Strike night!", "Watch the TV…"));
-    Sfx("musicOff"); Sfx("bowlAmbience"); BeginIntro();   // the alley's own noise, not a stadium murmur
+    Sfx("musicOff"); BeginIntro();   // (the alley's own noise comes in after the intro: introSwell)
   }
   // ---------------------------------------------------------------- the intro: the alley, a throw, a pin in your face
   void BeginIntro() {

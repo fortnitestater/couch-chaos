@@ -339,7 +339,7 @@
   }
   function launch() {
     if (S.state !== 'intro') return;
-    splash(S.def); SFX.whoosh(); SFX.musicOff && SFX.musicOff();
+    splash(S.def); if (S.def.id !== 'bowling') SFX.whoosh(); SFX.musicOff && SFX.musicOff();   // (bowling opens on its own music: no whoosh on top of it)
     document.body.dataset.ch = GAME_CH[S.def.id] || '';
     for (const p of humans()) send(p, { t: 'ch', id: S.def.id });
     // in-game soundtrack by kind of game (sports have the crowd; Song Guess and Musical Chairs bring their own music)

@@ -20,7 +20,7 @@ const SFX = (() => {
   const SAMPLE_FILES = { crowd: 'crowd', cheer: 'cheer', ooh: 'ooh', applause: 'applause', hit: 'hit', bounce: 'bounce', smash: 'smash', strike: 'strike', bat: 'bat', music: 'music', bowl_intro: 'bowl_intro' };
   // bowling alley effects and the STRIKE NIGHT intro (real recordings)
   for (const [k, f] of Object.entries({ b_release: 'bowl_release', b_strike: 'bowl_strike', b_strike2: 'bowl_strike2', b_pins: 'bowl_pins', b_bumper: 'bowl_bumper', b_return: 'bowl_return', b_pin: 'bowl_pin',
-    i_drums: 'intro_drums', i_snare: 'intro_snare', i_riser: 'intro_riser', i_boom: 'intro_boom', i_brass: 'intro_brass', i_horn: 'intro_horn', i_crowd: 'intro_crowd' })) SAMPLE_FILES[k] = f;
+    i_music: 'intro_music', i_boom: 'intro_boom', i_horn: 'intro_horn' })) SAMPLE_FILES[k] = f;
   // real recordings for the fight, the bowling pins and ball, tennis and air hockey (the synthesized versions stay only as a fallback while a file loads)
   for (const [k, f] of Object.entries({ f_punch1: 'fight_punch1', f_punch2: 'fight_punch2', f_body1: 'fight_body1', f_body2: 'fight_body2', f_kick1: 'fight_kick1', f_kick2: 'fight_kick2', f_block: 'fight_block', f_bell: 'fight_bell',
     f_fall: 'fight_fall', f_whoosh: 'fight_whoosh', f_roar: 'fight_roar', b_strike3: 'bowl_strike_a', b_strike4: 'bowl_strike_b', b_pin2: 'bowl_pin_a', b_pin3: 'bowl_pin_b', b_roll: 'bowl_roll', b_gutter: 'bowl_gutter',
@@ -194,33 +194,33 @@ const SFX = (() => {
     bowlAmbience(on = true) {   // the sound of the alley behind everything: far pins, voices, a bit of music
       if (!ac) return; if (!on) { loopStop(ambSrc, 1.0); ambSrc = null; return; }
       if (ambSrc) return;
-      if (S.b_amb) { ambSrc = loopStart('b_amb', 1.0, 29.0, 0.75, 1.5); return; }
+      if (S.b_amb) { ambSrc = loopStart('b_amb', 2.6, 29.0, 0.7, 3.0); return; }
       if (ambLoading) return; ambLoading = true;
       fetch('audio/bowl_ambience.mp3').then(r => (r.ok ? r.arrayBuffer() : Promise.reject())).then(b => ac.decodeAudioData(b)).then(buf => { S.b_amb = buf; ambLoading = false; if (!ambSrc) SFX.bowlAmbience(true); }).catch(() => { ambLoading = false; });
     },
-    // ---- the STRIKE NIGHT intro: war drums, a snare roll, a riser, brass, an air horn and a roaring crowd, all real recordings ----
-    introRise() {   // the announcer and the build-up, aimed at the moment of impact (4.9 s)
-      if (!ac) return; stopIntro(); const t0 = ac.currentTime + 0.06; master.gain.cancelScheduledValues(t0); master.gain.setValueAtTime(MASTER, t0);
-      if (S.bowl_intro && !SFX.muteVoice) { const s = ac.createBufferSource(); s.buffer = S.bowl_intro; s.connect(voiceOut); s.start(t0 + 0.1); introVoice = s; }
-      samp('i_brass', { delay: 0.06, vol: 1.5, dur: 1.6, fo: 0.5, keep: true });                                       // the opening hit
-      samp('i_drums', { delay: 0.5, vol: 1.1, off: 0.0, dur: 4.4, fo: 0.3, keep: true });                              // war drums under the announcer
-      samp('i_brass', { delay: 2.9, vol: 1.7, dur: 1.6, fo: 0.5, keep: true });                                        // "STRIKE NIGHT!"
-      samp('i_snare', { delay: 0.0, off: 0.1, dur: 6.0, vol: 1.7, fo: 0.25, keep: true });                             // a snare roll that peaks about 5 s in
-      samp('i_riser', { delay: 3.4, off: 0.6, dur: 2.6, vol: 1.5, fo: 0.05, keep: true });                             // a riser that peaks as the ball hits
+    // ---- the STRIKE NIGHT intro: one composed piece of music (ElevenLabs Music) and an arena announcer, timed to the pictures ----
+    // intro_music.mp3: a driving build (0.5-6.0 s), a dead stop (6.0-6.7 s), the drop at 6.765 s that rings out to 11 s.
+    // The build plays with the flyover; the blackout cuts it; the second half starts exactly on the drop when the lights come up.
+    introRise() {   // t = 0: the flyover starts. "...STRIKE NIGHT!" lands on the title (2.95 s into the line)
+      if (!ac) return; stopIntro(); const t0 = ac.currentTime + 0.05; master.gain.cancelScheduledValues(t0); master.gain.setValueAtTime(MASTER, t0);
+      if (hostSrc) { try { hostSrc.stop(t0); } catch (e) {} hostSrc = null; }   // a host line still going from the game card stops: one voice at a time
+      if (S.bowl_intro && !SFX.muteVoice) { const s = ac.createBufferSource(), g = ac.createGain(); g.gain.value = 0.9; s.buffer = S.bowl_intro; s.connect(g); g.connect(voiceOut); s.start(t0); introVoice = s; }
+      samp('i_music', { delay: 0.05, off: 0.5, dur: 6.2, vol: 1.45, fi: 0.03, fo: 0.2, keep: true });
     },
-    introWhoosh() { X('whoosh', 0.9, 0.9, 0.12); },
-    introThrow() { SFX.bowlRelease(); X('whoosh', 1.0, 0.9, 0.05); },
-    introImpact() {   // the ball hits: crash, boom, the crowd gasps, a pin screams toward the lens
-      if (!ac) return; samp('i_boom', { vol: 1.0, dur: 3.0, fo: 0.8 }); SFX.bowlCrash(0.5); play('ooh', 0.5); X('whoosh', 1.3, 0.9, 0);
+    introWhoosh() {},   // (the music carries the cuts now)
+    introThrow() { SFX.bowlRelease(); },
+    introImpact() {   // the ball hits: the real crash of the pins over the music
+      if (!ac) return; SFX.bowlCrash(0.75);
     },
-    introBlack() {   // the pin hits the lens: everything cuts to silence
-      if (!ac) return; const t = ac.currentTime; for (const s of introSrc) { try { s.stop(t); } catch (e) {} } introSrc = []; SFX.bowlRollOff(true);
+    introBlack() {   // the pin hits the lens: everything, the announcer too, cuts to silence
+      if (!ac) return; const t = ac.currentTime; stopIntro(); SFX.bowlRollOff(true);
       master.gain.cancelScheduledValues(t); master.gain.setTargetAtTime(0.0, t, 0.01); master.gain.setTargetAtTime(MASTER, t + 1.4, 0.05);
     },
-    introSwell() {   // lights up: boom, brass, an air horn and the whole stadium on its feet
+    introSwell() {   // lights up: the drop, applause, then the alley's own sound settles in under the game
       if (!ac) return; const t = ac.currentTime; master.gain.cancelScheduledValues(t); master.gain.setValueAtTime(MASTER, t);
-      samp('i_boom', { vol: 1.1, dur: 3.0, fo: 0.8 }); samp('i_brass', { vol: 1.2, dur: 1.8, fo: 0.5 }); samp('i_horn', { vol: 1.1, dur: 2.2, fo: 0.4 });
-      samp('i_crowd', { vol: 1.5, off: 0.2, dur: 7.0, fo: 1.8 }); play('applause', 0.6);
+      if (!samp('i_music', { off: 6.74, dur: 4.3, vol: 1.45, fi: 0.004, fo: 1.4 })) samp('i_boom', { vol: 1.1, dur: 3.0, fo: 0.8 });
+      play('applause', 0.45);
+      setTimeout(() => SFX.bowlAmbience(true), 2600);
     },
     introStop() { if (!ac) return; stopIntro(); master.gain.cancelScheduledValues(ac.currentTime); master.gain.setTargetAtTime(MASTER, ac.currentTime, 0.05); },
     // ---- sports / stadium ----

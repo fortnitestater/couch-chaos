@@ -354,24 +354,26 @@ struct Fight : Classic {
   void Cage() {
     if (!octa.vertexCount) octa = GenMeshCylinder(0.5f, 1, 8);
     lit.Draw(prim.plane, TRS({ 0, -0.05f, 0 }, { 0, 0, 0 }, { 200, 1, 200 }), Hex(0x0b0d1a));
-    // the mat: a canvas octagon with the corner colours, the centre ring and the cage's padded base
-    lit.Draw(octa, TRS({ 0, 0.0f, 0 }, { 0, 0, 0 }, { RC * 2.35f, 0.2f, RC * 2.35f }), Hex(0x232845));
-    lit.Draw(octa, TRS({ 0, 0.0f, 0 }, { 0, 0, 0 }, { RC * 2.1f, 0.22f, RC * 2.1f }), Hex(0x6f79b8));
-    lit.Draw(octa, TRS({ 0, 0.0f, 0 }, { 0, 0, 0 }, { RC * 1.96f, 0.24f, RC * 1.96f }), Hex(0x8c97d6));   // three layers of canvas, each a hair higher: no flicker
-    lit.Draw(prim.cyl, TRS({ 0, 0.121f, 0 }, { 0, 0, 0 }, { 2.2f, 0.004f, 2.2f }), Hex(0xe9ecff)); lit.Draw(prim.cyl, TRS({ 0, 0.123f, 0 }, { 0, 0, 0 }, { 1.9f, 0.004f, 1.9f }), Hex(0x8c97d6));
-    for (int sd = -1; sd <= 1; sd += 2) lit.Draw(prim.cyl, TRS({ sd * 1.5f, 0.124f, 0 }, { 0, 0, 0 }, { 0.9f, 0.004f, 0.9f }), sd < 0 ? Hex(0xc92a2a) : Hex(0x1c7ed6));   // the two corners
+    // the platform and the canvas, like a real octagon: a black apron, then the printed canvas the fighters stand on (top at 0.12 m)
+    lit.Draw(octa, TRS({ 0, 0.0f, 0 }, { 0, 0, 0 }, { RC * 2.35f, 0.08f, RC * 2.35f }), Hex(0x111218));
+    lit.Draw(octa, TRS({ 0, 0.0f, 0 }, { 0, 0, 0 }, { RC * 2.1f, 0.1f, RC * 2.1f }), Hex(0x1b1d26));
+    lit.Draw(octa, TRS({ 0, 0.0f, 0 }, { 0, 0, 0 }, { RC * 1.98f, 0.118f, RC * 1.98f }), Hex(0xe2e3e7));
+    { static Texture2D cv{}; if (!cv.id && HaveFile("cage_canvas.png")) { cv = LoadTexture("cage_canvas.png"); if (cv.id) { GenTextureMipmaps(&cv); SetTextureFilter(cv, TEXTURE_FILTER_TRILINEAR); } }
+      if (cv.id) { lit.Rough(0.7f); lit.Tex(cv, { 0, 0, 1, 1 }); lit.Draw(prim.plane, TRS({ 0, 0.121f, 0 }, { 0, 0, 0 }, { RC * 2, 1, RC * 2 }), WHITE); lit.NoTex(); lit.Rough(0.5f); } }
     for (auto& bl : pools) lit.Draw(prim.cyl, TRS(bl.p, { 0, 0, 0 }, { bl.r * 2.f, 0.003f, bl.r * 1.7f }), Fade(Hex(0x7a0d14), bl.a));   // blood on the canvas
-    // the fence: eight panels, corner posts, padded rails, chain-link
+    // the fence frame: a padded black bumper along the canvas, a padded top rail, black padded posts at the eight corners
+    // (only the two fighters' corners carry a red / a blue pad). The chain-link itself is drawn last: CageFence
     for (int k = 0; k < 8; k++) {
       float a0 = k * PI / 4, a1 = (k + 1) * PI / 4; Vector3 p0 = { cosf(a0) * RC, 0, sinf(a0) * RC }, p1 = { cosf(a1) * RC, 0, sinf(a1) * RC };
       Vector3 mid = { (p0.x + p1.x) / 2, 0, (p0.z + p1.z) / 2 };
       if (Vector3DotProduct(Vector3Normalize(mid), camDir) > 0.55f) continue;   // the panel in front of the camera is open, as on the broadcast
       float len = Vector3Distance(p0, p1), yaw = atan2f(p1.x - p0.x, p1.z - p0.z);
-      lit.Draw(prim.cube, TRS({ mid.x, 0.55f, mid.z }, { 0, yaw, 0 }, { 0.14f, 0.9f, len }), Hex(0x15161d));        // the padded base
-      lit.Draw(prim.cube, TRS({ mid.x, 2.05f, mid.z }, { 0, yaw, 0 }, { 0.1f, 0.1f, len }), Hex(0x2d3040));        // top rail
-      lit.Draw(prim.cube, TRS({ mid.x, 1.3f, mid.z }, { 0, yaw, 0 }, { 0.02f, 1.5f, len }), Fade(Hex(0xaeb7c9), 0.1f));   // the mesh, a faint haze
-      for (int j = 1; j < 9; j++) { float u = j / 9.f; lit.Draw(prim.cube, TRS({ p0.x + (p1.x - p0.x) * u, 1.3f, p0.z + (p1.z - p0.z) * u }, { 0, 0, 0 }, { 0.025f, 1.5f, 0.025f }), Fade(Hex(0xaeb7c9), 0.55f)); }
-      if (Vector3DotProduct(Vector3Normalize(p0), camDir) < 0.75f) lit.Draw(prim.cube, TRS({ p0.x, 1.1f, p0.z }, { 0, 0, 0 }, { 0.22f, 2.1f, 0.22f }), k % 2 ? Hex(0x1c7ed6) : Hex(0xc92a2a));   // the corner posts (not the ones right in front of the lens)
+      lit.Draw(prim.rbox, TRS({ mid.x, 0.24f, mid.z }, { 0, yaw, 0 }, { 0.16f, 0.24f, len }), Hex(0x15161d));      // the padded bumper at the bottom
+      lit.Draw(prim.rbox, TRS({ mid.x, 1.96f, mid.z }, { 0, yaw, 0 }, { 0.16f, 0.15f, len }), Hex(0x15161d));      // the padded top rail
+      if (Vector3DotProduct(Vector3Normalize(p0), camDir) < 0.75f) {
+        lit.Draw(prim.rbox, TRS({ p0.x, 1.06f, p0.z }, { 0, a0, 0 }, { 0.24f, 1.9f, 0.24f }), Hex(0x15161d));        // a corner post
+        if (k == 1 || k == 5) lit.Draw(prim.rbox, TRS({ p0.x, 1.62f, p0.z }, { 0, a0, 0 }, { 0.27f, 0.5f, 0.27f }), k == 5 ? Hex(0xc92a2a) : Hex(0x1c7ed6));   // red / blue corner pads
+      }
     }
     // lights over the cage
     for (int k = 0; k < 16; k++) { float a = k * PI / 8; Vector3 p = { cosf(a) * 6.2f, 7.5f, sinf(a) * 6.2f }; DrawCube(p, 0.5f, 0.2f, 0.5f, k % 2 ? Hex(0xfff3bf) : Hex(0xffe066)); lit.Draw(prim.cube, TRS({ p.x * 0.97f, 7.9f, p.z * 0.97f }, { 0, 0, 0 }, { 0.1f, 0.8f, 0.1f }), Hex(0x2d3040)); }
@@ -459,8 +461,24 @@ struct Fight : Classic {
       PersonPose q; q.pos = rs; q.yaw = atan2f(lk.x - rs.x, lk.z - rs.z); q.c = Hex(0x15161d); q.hsh = 29; q.height = 1.8f; q.clip = Vector3Distance(rs, rp) > 0.15f ? "Walk" : "Idle"; q.t = time * 1.1f;
       if (!DrawPersonPose(q)) {} }
     fx.Draw(); conf.Draw();
+    CageFence();
     EndMode3D();
     DrawHud();
+  }
+  // the chain-link: black vinyl-coated diamond mesh, see-through, drawn last without writing depth so it never hides a fighter
+  void CageFence() {
+    static Texture2D ch{}; if (!ch.id && HaveFile("chainlink.png")) { ch = LoadTexture("chainlink.png"); if (ch.id) { GenTextureMipmaps(&ch); SetTextureFilter(ch, TEXTURE_FILTER_TRILINEAR); SetTextureWrap(ch, TEXTURE_WRAP_REPEAT); } }
+    if (!ch.id) return;
+    rlDrawRenderBatchActive(); rlDisableDepthMask(); bool nr = lit.noRec; lit.noRec = true;
+    for (int k = 0; k < 8; k++) {
+      float a0 = k * PI / 4, a1 = (k + 1) * PI / 4; Vector3 p0 = { cosf(a0) * RC, 0, sinf(a0) * RC }, p1 = { cosf(a1) * RC, 0, sinf(a1) * RC };
+      Vector3 mid = { (p0.x + p1.x) / 2, 0, (p0.z + p1.z) / 2 };
+      if (Vector3DotProduct(Vector3Normalize(mid), camDir) > 0.55f) continue;
+      float len = Vector3Distance(p0, p1), yaw = atan2f(p1.x - p0.x, p1.z - p0.z);
+      lit.Tex(ch, { 0, 0, len / 0.075f, 1.56f / 0.075f });
+      lit.Draw(prim.cube, TRS({ mid.x, 1.12f, mid.z }, { 0, yaw, 0 }, { 0.012f, 1.56f, len }), WHITE);
+    }
+    lit.NoTex(); lit.noRec = nr; rlDrawRenderBatchActive(); rlEnableDepthMask();
   }
   // the numbers of the round (or of the whole fight) side by side: the better one of each row is bright
   void StatCard(float y, const std::string& title, bool whole) {
