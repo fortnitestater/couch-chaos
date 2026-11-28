@@ -108,13 +108,22 @@ struct Lit {
   Vector4 uvR{ 0, 0, 1, 1 }; int locUV = -1;
   void Tex(Texture2D t, Vector4 cell);
   void NoTex();
+  // a real mirror image for polished floors (ReflectBegin / ReflectEnd fill it once a frame); every Begin turns it off
+  int locReflOn = -1, locReflPx = -1;
+  void ReflOn(Texture2D t, float w, float h);
+  void ReflOff();
   void MirrorBegin(float y, float strength);
   void MirrorEnd();
   void Caster(Vector3 ground, float radius) { if (cast.size() < 24) cast.push_back({ ground.x, ground.y, ground.z, radius }); }
   void EndFrame(float dt) { castPrev.swap(cast); cast.clear(); time += dt; }
 };
 // whole-frame post processing: bloom, grade, vignette, FXAA
-extern int g_aoOn;   // 1 = full quality (ambient occlusion, floor reflections); the TV turns it off for good when it can't keep up
+extern int g_aoOn;
+// planar reflection: between ReflectBegin and ReflectEnd, whatever is drawn is rendered upside down under the floor (y = 0) into a
+// mirror image; after ReflectEnd the glossy floors drawn this frame show it. Call it after lit.Begin + lights, before BeginMode3D.
+// Returns false (draw nothing) on a TV that has turned the extras off.
+bool ReflectBegin(const Camera3D& cam);
+void ReflectEnd();   // 1 = full quality (ambient occlusion, floor reflections); the TV turns it off for good when it can't keep up
 void PostBegin();
 void PostEnd();
 extern Lit lit;

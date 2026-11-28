@@ -15,6 +15,8 @@ struct MeshBuilder {
   void Tube(const std::vector<Vector3>& path, float r, int sides, Color col, bool closed = false);
   void Sphere(Vector3 c, float r, Color col, int rings = 8, int segs = 12, Vector3 scale = { 1, 1, 1 });
   void Box(Vector3 c, Vector3 size, Color col);
+  // append another mesh (indexed or not), moved by xf and tinted by col (its own vertex colours are kept): many static parts become one draw
+  void Add(const Mesh& m, Matrix xf, Color col = WHITE);
   Mesh Build();
 };
 struct RealProps {

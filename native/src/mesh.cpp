@@ -64,6 +64,18 @@ void MeshBuilder::Box(Vector3 c, Vector3 sz, Color col) {
     Tri(P(-1, -1), P(1, -1), P(1, 1), nn, nn, nn, col); Tri(P(-1, -1), P(1, 1), P(-1, 1), nn, nn, nn, col);
   }
 }
+void MeshBuilder::Add(const Mesh& m, Matrix xf, Color col) {
+  if (!m.vertices || !m.normals) return;
+  Matrix nm = MatrixTranspose(MatrixInvert(xf));
+  auto P = [&](int i) { return Vector3Transform({ m.vertices[i * 3], m.vertices[i * 3 + 1], m.vertices[i * 3 + 2] }, xf); };
+  auto N = [&](int i) { float x = m.normals[i * 3], y = m.normals[i * 3 + 1], z = m.normals[i * 3 + 2];
+    return Vector3Normalize({ nm.m0 * x + nm.m4 * y + nm.m8 * z, nm.m1 * x + nm.m5 * y + nm.m9 * z, nm.m2 * x + nm.m6 * y + nm.m10 * z }); };
+  for (int t = 0; t < m.triangleCount; t++) {
+    int a = m.indices ? m.indices[t * 3] : t * 3, b = m.indices ? m.indices[t * 3 + 1] : t * 3 + 1, d = m.indices ? m.indices[t * 3 + 2] : t * 3 + 2;
+    Color cc = col; if (m.colors) { const unsigned char* q = &m.colors[a * 4]; cc = { (unsigned char)(q[0] * col.r / 255), (unsigned char)(q[1] * col.g / 255), (unsigned char)(q[2] * col.b / 255), 255 }; }
+    Tri(P(a), P(b), P(d), N(a), N(b), N(d), cc);
+  }
+}
 Mesh MeshBuilder::Build() {
   Mesh m{}; m.vertexCount = (int)v.size() / 3; m.triangleCount = m.vertexCount / 3;
   m.vertices = (float*)MemAlloc(v.size() * sizeof(float)); memcpy(m.vertices, v.data(), v.size() * sizeof(float));

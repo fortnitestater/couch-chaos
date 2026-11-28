@@ -70,7 +70,7 @@ precision highp float;
 precision mediump float;
 #endif
 varying vec3 vN; varying vec3 vW; varying vec2 vUV; varying vec4 vC;
-uniform sampler2D texture0; uniform vec4 uvR;
+uniform sampler2D texture0; uniform vec4 uvR; uniform sampler2D reflTex; uniform float reflOn; uniform vec2 reflPx;
 uniform vec4 colDiffuse; uniform vec3 lightDir; uniform vec3 camPos; uniform vec3 fogColor; uniform float fogDensity; uniform float ambient;
 uniform float pattern; uniform vec4 casters[24]; uniform float nCast; uniform float time; uniform vec3 sunCol; uniform vec3 skyCol;
 uniform sampler2D shadowMap; uniform mat4 lightVP; uniform float shOn; uniform float shTex; uniform vec4 flashP; uniform vec3 flashC;
@@ -200,7 +200,14 @@ void main() {
         locS += plC[i].rgb * (1.0 - smoothstep(0.0, sz, pp)) * (0.35 + 0.65 * F) * shiny * 0.55; }
     }
   }
-  col = mix(col, skyCol * 0.18, F * shiny * 0.55);   // the floor mirrors the dark room above it: deeper, richer colour
+  if (reflOn > 0.5 && shiny > 0.0) {   // the real mirror image of the room: neon, lamps, the pin decks, the pins (a touch wavy along the boards)
+    vec2 suv = gl_FragCoord.xy / reflPx + vec2((vn(vW.xz * vec2(30.0, 0.7)) - 0.5) * 0.003, 0.0);
+    vec3 rc = texture2D(reflTex, suv).rgb;
+    rc = min(rc * rc * 2.4, vec3(1.1));   // the bright things (lamps, neon, the lit machines, the pins) come through; the dim room mostly doesn't
+    float k = (0.07 + 0.75 * F) * shiny;
+    col = col * (1.0 - 0.25 * k) + rc * k;
+    if (reflOn > 1.5) col = texture2D(reflTex, suv).rgb * 2.0;   // debug (cc_dbg 38): the mirror image alone
+  } else col = mix(col, skyCol * 0.18, F * shiny * 0.15);
   col += base * loc + locS;
   // an explosion / goal / strike flash lights up everything around it
   if (flashC.r + flashC.g + flashC.b > 0.001) { vec3 fl = flashP.xyz - vW; float fd = length(fl); col += base * flashC * (max(dot(n, fl / max(fd, 0.001)), 0.0) * 0.75 + 0.25) / (1.0 + fd * fd / (flashP.w * flashP.w)); }
@@ -234,6 +241,7 @@ void Lit::Init() {
   mat = LoadMaterialDefault(); mat.shader = shader;
   locFlP = GetShaderLocation(shader, "flashP"); locFlC = GetShaderLocation(shader, "flashC");
   locUV = GetShaderLocation(shader, "uvR"); NoTex();
+  shader.locs[SHADER_LOC_MAP_ROUGHNESS] = GetShaderLocation(shader, "reflTex"); locReflOn = GetShaderLocation(shader, "reflOn"); locReflPx = GetShaderLocation(shader, "reflPx"); ReflOff();
   locLVP = GetShaderLocation(shader, "lightVP"); locShOn = GetShaderLocation(shader, "shOn"); locShTex = GetShaderLocation(shader, "shTex");
   shSh = LoadShaderFromMemory(SH_VS, SH_FS); shMat = LoadMaterialDefault(); shMat.shader = shSh;
   shRT = LoadRenderTexture(SHADOW_RES, SHADOW_RES);
@@ -266,7 +274,7 @@ void Lit::ShadowPass() {
   rec.clear(); haveCam = false;
 }
 void Lit::Begin(const Camera3D& cam, Vector3 fogColor, float fogDensity) {
-  NoTex(); sunDir = { -0.45f, -1.0f, -0.35f }; sunCol = { 1.0f, 0.92f, 0.78f }; amb = 0.4f; camFill = 0.08f; roughV = 0.5f; plP.clear(); plC.clear();   // the defaults; a scene changes them with Mood / Light right after
+  NoTex(); ReflOff(); sunDir = { -0.45f, -1.0f, -0.35f }; sunCol = { 1.0f, 0.92f, 0.78f }; amb = 0.4f; camFill = 0.08f; roughV = 0.5f; plP.clear(); plC.clear();   // the defaults; a scene changes them with Mood / Light right after
   Vector3 L = Vector3Normalize(sunDir);
   // sky fill tinted by the scene's fog colour; dark scenes (night, rooms) get a cooler, dimmer fill
   float lum = fogColor.x * 0.3f + fogColor.y * 0.55f + fogColor.z * 0.15f;
@@ -300,6 +308,8 @@ void Lit::Light(Vector3 p, Vector3 c, float r) {
 }
 void Lit::Tex(Texture2D t, Vector4 r) { mat.maps[MATERIAL_MAP_DIFFUSE].texture = t; uvR = r; SetShaderValue(shader, locUV, &uvR, SHADER_UNIFORM_VEC4); }
 void Lit::NoTex() { mat.maps[MATERIAL_MAP_DIFFUSE].texture = Texture2D{ rlGetTextureIdDefault(), 1, 1, 1, PIXELFORMAT_UNCOMPRESSED_R8G8B8A8 }; uvR = { 0, 0, 1, 1 }; SetShaderValue(shader, locUV, &uvR, SHADER_UNIFORM_VEC4); }
+void Lit::ReflOn(Texture2D t, float w, float h) { mat.maps[MATERIAL_MAP_ROUGHNESS].texture = t; float on = 1; Vector2 px = { w, h }; SetShaderValue(shader, locReflOn, &on, SHADER_UNIFORM_FLOAT); SetShaderValue(shader, locReflPx, &px, SHADER_UNIFORM_VEC2); }
+void Lit::ReflOff() { mat.maps[MATERIAL_MAP_ROUGHNESS].texture = Texture2D{ rlGetTextureIdDefault(), 1, 1, 1, PIXELFORMAT_UNCOMPRESSED_R8G8B8A8 }; float off = 0; SetShaderValue(shader, locReflOn, &off, SHADER_UNIFORM_FLOAT); }
 void Lit::Rough(float r) { if (r == roughV) return; rlDrawRenderBatchActive(); roughV = r; SetShaderValue(shader, locRough, &roughV, SHADER_UNIFORM_FLOAT); }
 void Lit::MirrorBegin(float y, float a) { rlDrawRenderBatchActive(); mirror = true; mirrorY = y; mirrorA = a; rlDisableDepthTest(); rlDisableDepthMask(); rlSetCullFace(RL_CULL_FACE_FRONT); }
 void Lit::MirrorEnd() { rlDrawRenderBatchActive(); mirror = false; rlEnableDepthTest(); rlEnableDepthMask(); rlSetCullFace(RL_CULL_FACE_BACK); }
@@ -556,6 +566,30 @@ Camera3D CineCam(Camera3D c) {
   return cine::Apply(c);
 }
 #undef BeginMode3D
+// ---------- planar reflections: the frame is set aside, the scene is drawn flipped under the floor into rtRefl (half size, softened a
+// little), then the frame carries on and the glossy floors sample it at their own screen position ----------
+static RenderTexture2D rtRefl{};
+void CC_BeginMode3D(Camera3D c);
+bool ReflectBegin(const Camera3D& cam) {
+  if (!g_aoOn || !postOk || !g_post || !rtMain.id) return false;
+  int w = FW / 2, h = FH / 2;
+  if (!rtRefl.id || rtRefl.texture.width != w || rtRefl.texture.height != h) { if (rtRefl.id) UnloadRenderTexture(rtRefl); rtRefl = LoadRenderTexture(w, h); SetTextureFilter(rtRefl.texture, TEXTURE_FILTER_BILINEAR); }
+  rlDrawRenderBatchActive(); EndTextureMode();
+  lit.ReflOff();   // (never sample the picture being drawn)
+  BeginTextureMode(rtRefl); ClearBackground(Color{ 6, 5, 16, 255 }); CC_BeginMode3D(cam);
+  rlPushMatrix(); rlScalef(1, -1, 1); rlDisableBackfaceCulling();
+  return true;
+}
+void ReflectEnd() {
+  rlDrawRenderBatchActive(); rlPopMatrix(); EndMode3D(); EndTextureMode();
+  if (false && rtG.id && rtG.texture.width == rtRefl.texture.width && rtG.texture.height == rtRefl.texture.height) {   // (a blur: off, the half-size picture is soft enough)
+    Vector2 d = { 1.0f / FW, 0 }; SetShaderValue(shBlur, lBlurDir, &d, SHADER_UNIFORM_VEC2); Blit(rtRefl.texture, rtG, shBlur);
+    d = { 0, 1.0f / FH }; SetShaderValue(shBlur, lBlurDir, &d, SHADER_UNIFORM_VEC2); Blit(rtG.texture, rtRefl, shBlur);
+  }
+  BeginTextureMode(rtMain); LogicalOrtho();
+  lit.ReflOn(rtRefl.texture, (float)FW, (float)FH);
+  if (g_dbg == 38) { float on = 2; SetShaderValue(lit.shader, lit.locReflOn, &on, SHADER_UNIFORM_FLOAT); }
+}
 #undef EndMode3D
 Camera3D g_finalCam{}; static bool g_fxDrawn = false;
 void CC_BeginMode3D(Camera3D c) { rlDrawRenderBatchActive(); glDepthFunc(GL_LEQUAL); glDepthRangef(0, 1); c = CineCam(c); g_finalCam = c; g_focus = Vector3Length(Vector3Subtract(c.position, c.target)); BeginMode3D(c); }
