@@ -10,7 +10,7 @@
 
 namespace {
 using kit::I;
-constexpr float PITCH = 1.55f, HEAD_Z = 18.29f, PIT_Z = 19.5f, BACK_Z = 20.3f;   // BACK_Z: the pit curtain (balls and pins stop against it)
+constexpr float PITCH = 1.85f, HEAD_Z = 18.29f, PIT_Z = 19.5f, BACK_Z = 20.3f;   // BACK_Z: the pit curtain (balls and pins stop against it)
 constexpr float PIN_R = 0.0605f, PIN_M = 1.55f, BALL_R = 0.1085f, BALL_M = 6.35f;
 constexpr int LMIN = -5, LMAX = 5, BIRTHDAY = -4, FOOD = 4;   // the party and the buffet are easter eggs, way over on the sides
 // the intro (seconds): a flyover of the alley, a bowler walks up and throws, the ball hits, a pin flies at the lens, black, fade in
@@ -157,7 +157,7 @@ inline Shot IntroKey(float t) {
 }
 
 struct Bowling : Classic {
-  std::vector<Lane> lanes; Texture2D carpet{}, banner{}, neon{}, ads{};
+  std::vector<Lane> lanes; Texture2D carpet{}, banner{}, neon{}, ads{}, masking{};
   // the phone's plan for this ball: where it starts (bxn, -1..1 screen-right), its slope (baimN), its late curve (bhookN), how hard (bpowN)
   float bxn = 0, bxs = 0, baimN = 0, bhookN = 0, bpowN = 0.7f, sendT = 0; bool aimLive = false; std::string res;
   std::vector<int> order, pts, strikes, streak; int ti = -1, cur = 0, roll = 0, firstDown = 0, frames = 3, frameNo = 1, startMask = 1023;
@@ -171,8 +171,8 @@ struct Bowling : Classic {
   int reactKind = 0; float reactDur = 1; bool reactCut = false, heroDraw = false, hideHud = false;   // reactKind: 1 strike, 2 spare, 3 nothing at all, 4 a few pins
   float personY = 0;   // hideHud: the scoreboard and captions stay off while the screen fades up from black
   Lane& Mine() { return lanes[-LMIN]; }
-  ~Bowling() { for (Texture2D* t : { &carpet, &banner, &neon, &ads }) if (t->id) UnloadTexture(*t);
-    for (Mesh* m : { &endsMesh[0], &endsMesh[1], &sweepMesh, &tableMesh, &rackMesh }) if (m->vertexCount) UnloadMesh(*m); Sfx("bowlRollOff"); Sfx("bowlGutterOff"); Sfx("bowlAmbienceOff"); }
+  ~Bowling() { for (Texture2D* t : { &carpet, &banner, &neon, &ads, &masking }) if (t->id) UnloadTexture(*t);
+    for (Mesh* m : { &endsMesh[0], &endsMesh[1], &sweepMesh, &tableMesh, &rackMesh, &returnsMesh, &cappingMesh }) if (m->vertexCount) UnloadMesh(*m); Sfx("bowlRollOff"); Sfx("bowlGutterOff"); Sfx("bowlAmbienceOff"); }
 
   void Start() override {
     InitCam(58); g_cineK = 0; frames = N() > 4 ? 2 : 3; pts.assign(N(), 0); strikes.assign(N(), 0); streak.assign(N(), 0);
@@ -398,6 +398,7 @@ struct Bowling : Classic {
     if (!carpet.id && HaveFile("carpet.png")) { carpet = LoadTexture("carpet.png"); if (carpet.id) { GenTextureMipmaps(&carpet); SetTextureFilter(carpet, TEXTURE_FILTER_TRILINEAR); SetTextureWrap(carpet, TEXTURE_WRAP_REPEAT); } }
     if (!banner.id && HaveFile("banner.png")) { banner = LoadTexture("banner.png"); if (banner.id) { SetTextureFilter(banner, TEXTURE_FILTER_BILINEAR); } }
     if (!neon.id && HaveFile("neon.png")) { neon = LoadTexture("neon.png"); if (neon.id) SetTextureFilter(neon, TEXTURE_FILTER_BILINEAR); }
+    if (!masking.id && HaveFile("masking.png")) { masking = LoadTexture("masking.png"); if (masking.id) { GenTextureMipmaps(&masking); SetTextureFilter(masking, TEXTURE_FILTER_TRILINEAR); } }
     if (!ads.id && HaveFile("ads.png")) { ads = LoadTexture("ads.png"); if (ads.id) { GenTextureMipmaps(&ads); SetTextureFilter(ads, TEXTURE_FILTER_TRILINEAR); } }
   }
   // a textured panel standing on the line a→b (a = its left end as seen from the front), or lying flat when flat is set
@@ -604,6 +605,51 @@ struct Bowling : Classic {
     Vector3 y = Vector3Scale(v, 1 / L), x = Vector3Normalize(Vector3CrossProduct(fabsf(y.y) < 0.99f ? Vector3{ 0, 1, 0 } : Vector3{ 1, 0, 0 }, y)), z = Vector3CrossProduct(x, y);
     return Matrix{ x.x * d, y.x * L, z.x * d, a.x, x.y * d, y.y * L, z.y * d, a.y, x.z * d, y.z * L, z.z * d, a.z, 0, 0, 0, 1 };
   }
+  // the masking units: one mural across every lane, hanging over the back of the pin decks (the machines sit behind it). Its lower edge
+  // clears the sweep board, so the board stays in sight under it, as in a real centre
+  void DrawMasking() {
+    const float PX = LaneX(LMAX) + PITCH / 2;
+    lit.Draw(prim.cube, TRS({ 0, 2.0f, 19.32f }, { 0, 0, 0 }, { PX * 2, 1.62f, 0.1f }), Hex(0x0b0820));   // the frame behind it
+    if (masking.id) Quad(masking, { PX, 0, 19.26f }, { -PX, 0, 19.26f }, 1.25f, 2.75f, 0, 1, 0, 1, Color{ 225, 222, 235, 255 });
+    else lit.Draw(prim.cube, TRS({ 0, 2.0f, 19.26f }, { 0, 0, 0 }, { PX * 2, 1.5f, 0.02f }), Hex(0x3a1f6e));
+  }
+  // the capping between two lanes: a raised, glossy dark strip from the foul line to the pin deck (the ball return track runs under it)
+  Mesh cappingMesh{};
+  const Mesh& CappingMesh() {
+    if (!cappingMesh.vertexCount) { MeshBuilder mb;
+      for (int k = LMIN; k <= LMAX + 1; k++) { float x = LaneX(k) - PITCH / 2;
+        mb.Add(prim.rbox, TRS({ x, 0.0f, 8.85f }, { 0, 0, 0 }, { 0.3f, 0.07f, 17.8f }), Hex(0x24262f)); }
+      cappingMesh = mb.Build(); }
+    return cappingMesh;
+  }
+  // the ball returns, at the back of the approach between two lanes: a rounded grey hood the balls come up through, its dark mouth,
+  // and a chrome rack out toward the seats inside a black bumper loop, with a few balls waiting. All of them are one mesh (one draw)
+  Mesh returnsMesh{};
+  const Mesh& ReturnsMesh() {
+    if (!returnsMesh.vertexCount) { MeshBuilder mb;
+      const Color body = Hex(0x8f959e), base = Hex(0x2a2b31), dark = Hex(0x15161b), chrome = Hex(0xd9dee6), black = Hex(0x1d1e24);
+      const unsigned BC[] = { 0xc92a2a, 0x2b8a3e, 0x1c7ed6, 0x20c997, 0xd6336c, 0x7048e8, 0xf08c00 };
+      for (int k = LMIN; k < LMAX; k++) {
+        float bx = LaneX(k) + PITCH / 2, hz = -5.0f, r0 = hz - 0.34f, r1 = hz - 1.2f, rw = 0.075f;
+        mb.Add(prim.rbox, TRS({ bx, 0.07f, hz }, { 0, 0, 0 }, { 0.62f, 0.14f, 0.8f }), base);
+        mb.Add(prim.rbox, TRS({ bx, 0.46f, hz + 0.04f }, { 0, 0, 0 }, { 0.54f, 0.66f, 0.72f }), body);
+        mb.Add(prim.rbox, TRS({ bx, 0.82f, hz + 0.12f }, { 0.25f, 0, 0 }, { 0.5f, 0.2f, 0.6f }), body);        // the rounded top, sloping back
+        mb.Add(prim.rbox, TRS({ bx, 0.56f, hz - 0.32f }, { 0, 0, 0 }, { 0.34f, 0.38f, 0.04f }), dark);          // the mouth the balls roll out of
+        for (int sd = -1; sd <= 1; sd += 2) {
+          mb.Add(prim.cyl, Rod({ bx + sd * rw, 0.52f, r0 }, { bx + sd * rw, 0.52f, r1 }, 0.035f), chrome);     // the rails the balls sit on
+          mb.Add(prim.cyl, Rod({ bx + sd * 0.3f, 0.47f, r0 + 0.04f }, { bx + sd * 0.3f, 0.47f, r1 }, 0.05f), black);   // the bumper loop
+          mb.Add(prim.cyl, Rod({ bx + sd * 0.2f, 0, r1 + 0.12f }, { bx + sd * 0.2f, 0.47f, r1 + 0.12f }, 0.04f), black); // its legs
+        }
+        for (int s = 0; s < 6; s++) { float a0 = PI * s / 6, a1 = PI * (s + 1) / 6;   // round the far end
+          mb.Add(prim.cyl, Rod({ bx + cosf(a0) * rw, 0.52f, r1 - sinf(a0) * rw }, { bx + cosf(a1) * rw, 0.52f, r1 - sinf(a1) * rw }, 0.035f), chrome);
+          mb.Add(prim.cyl, Rod({ bx + cosf(a0) * 0.3f, 0.47f, r1 - sinf(a0) * 0.3f }, { bx + cosf(a1) * 0.3f, 0.47f, r1 - sinf(a1) * 0.3f }, 0.05f), black); }
+        for (int i = 0; i < 3; i++) { float z = r0 - 0.16f - i * 0.225f, y = 0.52f + 0.0175f + sqrtf(BALL_R * BALL_R - rw * rw);
+          mb.Add(prim.sphere, TRS({ bx, y, z }, { 0, 0, 0 }, { BALL_R * 2, BALL_R * 2, BALL_R * 2 }), Hex(BC[(k + 8 + i * 2) % 7]));
+          for (const Vector3 h : { Vector3{ 0.03f, 0.06f, -0.085f }, Vector3{ -0.03f, 0.06f, -0.085f }, Vector3{ 0, 0.0f, -0.1f } }) mb.Add(prim.sphere, TRS({ bx + h.x, y + h.y, z + h.z }, { 0, 0, 0 }, { 0.03f, 0.03f, 0.03f }), Hex(0x111111)); }
+      }
+      returnsMesh = mb.Build(); }
+    return returnsMesh;
+  }
   // what moves at the end of a lane: its sweep board and, when it is lowered, the setting table
   void DrawLaneEnd(float lx, int, float swU, float lift, bool = false) {
     DrawSweepBar(lx, swU > 0 ? SweepBar(swU) : SweepBar(0));
@@ -628,8 +674,9 @@ struct Bowling : Classic {
       for (int i = -3; i <= 3; i++) lit.Draw(prim.cone, TRS({ lx + i * 0.12f, 0.005f, 4.6f + fabsf((float)i) * 0.3f }, { PI / 2, 0, 0 }, { 0.04f, 0.12f, 0.01f }), Hex(0x5b2d7a));   // the arrows
       { Lane& L = lanes[k - LMIN]; DrawLaneEnd(lx, k, k == 0 ? sweepU : L.swU, LaneLift(L)); if (k == LMIN) { lit.Rough(0.4f); DrawProp(EndsMesh(false), MatrixIdentity()); lit.Rough(0.5f); } }
       lit.Draw(prim.cube, TRS({ lx, 3.5f, 21.9f }, { 0, 0, 0 }, { PITCH, 1.2f, 0.3f }), Hex(0x0f0c22));      // the masking unit over the machine
-      lit.Draw(prim.cube, TRS({ lx, 3.7f, 3.02f }, { 0, 0, 0 }, { 0.98f, 0.56f, 0.04f }), Hex(0x2a2a36));   // overhead monitor frame
-      if (k < LMAX) DrawBallReturn(lx + PITCH / 2, k);   // a ball return between this lane and the next
+      lit.Draw(prim.cube, TRS({ lx, 3.3f, 0.93f }, { 0, 0, 0 }, { 1.32f, 0.78f, 0.06f }), Hex(0x15161c));   // the overhead score screen (a flat TV)
+      lit.Draw(prim.cyl, TRS({ lx, 3.69f, 0.96f }, { 0, 0, 0 }, { 0.05f, 1.5f, 0.05f }), Hex(0x2a2a36));   // on a pole from the ceiling
+      if (k == LMIN) { DrawProp(ReturnsMesh(), MatrixIdentity()); lit.Rough(0.15f); DrawProp(CappingMesh(), MatrixIdentity()); lit.Rough(0.5f); DrawMasking(); }   // ball returns, cappings, masking
     }
     // walls and ceiling
     lit.Draw(prim.cube, TRS({ 0, 5.3f, 6 }, { 0, 0, 0 }, { 50, 0.3f, 44 }), Hex(0x0b0918));
@@ -643,10 +690,10 @@ struct Bowling : Classic {
     for (int s = -1; s <= 1; s += 2) for (int i = 0; i < 9; i++) DrawCube({ s * 13.25f, 2.6f, -9 + i * 3.8f }, 0.06f, 4.2f, 0.12f, Fade(ColorFromHSV(fmodf(i * 40 + time * 20, 360), 0.8f, 1), 0.7f));
     for (int k = LMIN; k <= LMAX; k++) {
       float lx = LaneX(k); Color sc = k == 0 ? Hex(0x4dabff) : ColorFromHSV(fmodf(k * 61 + time * 6, 360), 0.45f, 0.9f);
-      DrawCube({ lx, 3.7f, 3.0f }, 0.9f, 0.5f, 0.02f, Fade(sc, 0.16f + 0.07f * sinf(time * 3 + k)));   // the overhead score monitor
+      DrawCube({ lx, 3.3f, 0.895f }, 1.22f, 0.68f, 0.02f, Fade(sc, 0.16f + 0.07f * sinf(time * 3 + k)));   // the overhead score screen
       { const PinSet& mp = lanes[k - LMIN].pins; for (int i = 0; i < 10; i++) { float hx, hz; PinSet::Home(i, hx, hz); int r = 0, q = i; while (q > r) { r++; q -= r; }
-          DrawCube({ lx + hx * 0.55f, 3.52f + r * 0.1f, 2.99f }, 0.065f, 0.065f, 0.01f, mp.Up(i) ? Fade(WHITE, 0.95f) : Fade(sc, 0.18f)); } }   // the pins on the monitor, live: standing ones lit, fallen ones dark
-      DrawCube({ lx, 3.45f + fmodf(time * 0.5f + k * 0.13f, 1.f) * 0.5f, 2.985f }, 0.9f, 0.012f, 0.005f, Fade(sc, 0.35f));   // a scan line
+          DrawCube({ lx + hx * 0.75f, 3.08f + r * 0.13f, 0.885f }, 0.085f, 0.085f, 0.01f, mp.Up(i) ? Fade(WHITE, 0.95f) : Fade(sc, 0.18f)); } }   // the pins on the monitor, live: standing ones lit, fallen ones dark
+      DrawCube({ lx, 2.98f + fmodf(time * 0.5f + k * 0.13f, 1.f) * 0.64f, 0.88f }, 1.2f, 0.012f, 0.005f, Fade(sc, 0.35f));   // a scan line
       DrawCube({ lx, 0.01f, 9.85f }, 1.0f, 0.002f, 19.6f, Color{ 255, 238, 200, 10 });         // a sheen of light down the boards
       DrawCube({ lx, 1.775f, 20.4f }, 1.08f, 0.03f, 0.05f, Color{ 255, 250, 235, 235 });         // the lamp bar inside the machine's open front
       { float x = lx + PITCH / 2; Color nc = Fade(ColorFromHSV(fmodf(time * 18 + k * 33, 360), 0.7f, 1), 0.85f);   // a neon edge along the top of each kickback
@@ -752,7 +799,7 @@ struct Bowling : Classic {
     lit.Light({ 5.5f, 3.0f, 6.0f }, { 0.55f, 0.4f, 1.7f }, 4.0f);  // neon violet
     if (ReflectBegin(cam)) {   // what the polished lanes mirror: the neon and lamps, every pin deck and machine, the pins and the balls
       bool nr = lit.noRec; lit.noRec = true;
-      DrawProp(EndsMesh(true), MatrixIdentity());
+      DrawProp(EndsMesh(true), MatrixIdentity()); DrawMasking();
       for (auto& L : lanes) { float lx = LaneX(L.k); DrawLaneEnd(lx, L.k, L.k == 0 ? sweepU : L.swU, LaneLift(L), true); if (std::abs(L.k) <= 2) DrawPins(L.pins, lx, false, L.k == 0 && hero.on, LaneLift(L)); if (L.ball.on && std::abs(L.k) <= 2) DrawBall(L.ball, lx, L.k == 0 ? P(cur).color : L.ballCol, false); }
       if (phase == "aim") { Ball b; b.x = bxw; b.z = 0.35f; b.y = BALL_R; DrawBall(b, 0, P(cur).color, false); }
       lit.Draw(prim.sphere, TRS({ 0, 4.5f, 8.5f }, { 0, time * 0.4f, 0 }, { 0.9f, 0.9f, 0.9f }), Hex(0xe4e8f4));
