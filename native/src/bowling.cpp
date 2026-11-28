@@ -10,7 +10,7 @@
 
 namespace {
 using kit::I;
-constexpr float PITCH = 1.55f, HEAD_Z = 18.29f, PIT_Z = 19.5f, BACK_Z = 21.1f;
+constexpr float PITCH = 1.55f, HEAD_Z = 18.29f, PIT_Z = 19.5f, BACK_Z = 20.3f;   // BACK_Z: the pit curtain (balls and pins stop against it)
 constexpr float PIN_R = 0.0605f, PIN_M = 1.55f, BALL_R = 0.1085f, BALL_M = 6.35f;
 constexpr int LMIN = -5, LMAX = 5, BIRTHDAY = -4, FOOD = 4;   // the party and the buffet are easter eggs, way over on the sides
 // the intro (seconds): a flyover of the alley, a bowler walks up and throws, the ball hits, a pin flies at the lens, black, fade in
@@ -512,7 +512,7 @@ struct Bowling : Classic {
   // the sweep bar of the pinsetter: parked up in the machine, it swings out over the deck, drops, sweeps the fallen pins back into the pit, lifts and parks again.
   // u is 0..1 through the cycle; x is unused (the bar spans the lane)
   static Vector3 SweepBar(float u) {
-    const Vector3 park = { 0, 0.98f, 20.3f }, out = { 0, 1.05f, 17.95f }, low = { 0, 0.06f, 17.95f }, end = { 0, 0.06f, 19.6f }, up = { 0, 1.0f, 19.6f };
+    const Vector3 park = { 0, 0.98f, 20.02f }, out = { 0, 1.05f, 17.95f }, low = { 0, 0.06f, 17.95f }, end = { 0, 0.06f, 19.6f }, up = { 0, 1.0f, 19.6f };
     if (u <= 0) return park; if (u >= 1) return park;
     if (u < 0.12f) return Vector3Lerp(park, out, Sm(u / 0.12f));
     if (u < 0.25f) return Vector3Lerp(out, low, Sm((u - 0.12f) / 0.13f));
@@ -530,7 +530,7 @@ struct Bowling : Classic {
       mb.Add(prim.rbox, TRS({ 0, 0.2f, -0.028f }, { 0, 0, 0 }, { 1.0f, 0.05f, 0.01f }), Hex(0xe0b020));    // a yellow stripe
       sweepMesh = mb.Build(); }
     DrawProp(sweepMesh, MatrixTranslate(lx, p.y, p.z));
-    for (int sd = -1; sd <= 1; sd += 2) lit.Draw(prim.cyl, Rod({ lx + sd * 0.53f, p.y + 0.24f, p.z }, { lx + sd * 0.6f, 1.62f, 20.7f }, 0.044f), Hex(0x9aa3b4));   // the arms, from the machine
+    for (int sd = -1; sd <= 1; sd += 2) lit.Draw(prim.cyl, Rod({ lx + sd * 0.53f, p.y + 0.24f, p.z }, { lx + sd * 0.6f, 1.62f, 20.42f }, 0.044f), Hex(0x9aa3b4));   // the arms, from the machine
   }
   // the setting table: a steel plate that grips the pins by their necks to lift them clear of the sweep, and lowers each fresh rack
   void DrawSetTable(float lx, float lift) {
@@ -539,7 +539,7 @@ struct Bowling : Classic {
     if (!tableMesh.vertexCount) { MeshBuilder mb;
       mb.Add(prim.rbox, TRS({ 0, 0, 18.68f }, { 0, 0, 0 }, { 1.02f, 0.035f, 1.0f }), Hex(0xb6bdc9));
       for (int i = 0; i < 10; i++) { float hx, hz; PinSet::Home(i, hx, hz); mb.Add(prim.cyl, TRS({ hx, 0.012f, hz }, { 0, 0, 0 }, { 0.1f, 0.012f, 0.1f }), Hex(0x30343e)); }   // the holes the necks go through
-      for (int sd = -1; sd <= 1; sd += 2) mb.Add(prim.cyl, Rod({ sd * 0.45f, 0, 19.12f }, { sd * 0.45f, 0, 20.7f }, 0.04f), Hex(0x9aa3b4));   // the frame back into the machine
+      for (int sd = -1; sd <= 1; sd += 2) mb.Add(prim.cyl, Rod({ sd * 0.45f, 0, 19.12f }, { sd * 0.45f, 0, 20.42f }, 0.04f), Hex(0x9aa3b4));   // the frame back into the machine
       tableMesh = mb.Build(); }
     DrawProp(tableMesh, MatrixTranslate(lx, y, 0));
     for (int sd = -1; sd <= 1; sd += 2) lit.Draw(prim.cyl, Rod({ lx + sd * 0.45f, y, 19.12f }, { lx + sd * 0.45f, 1.3f, 19.12f }, 0.04f), Hex(0x9aa3b4));   // the lift rods
@@ -567,25 +567,34 @@ struct Bowling : Classic {
     for (int k = LMIN; k <= LMAX; k++) {
       float lx = LaneX(k);
       for (int sd = (k == LMIN ? -1 : 1); sd <= 1; sd += 2) {
-        float x = lx + sd * PITCH / 2;   // the divider between this lane and the next
-        mb.Add(prim.cube, TRS({ x, 0.1f, 18.7f }, { 0, 0, 0 }, { 0.04f, 0.3f, 1.6f }), plate);        // kickback plate along the pin deck
-        if (!upper) mb.Add(prim.cube, TRS({ x, -0.06f, 20.3f }, { 0, 0, 0 }, { 0.04f, 0.68f, 1.6f }), plate);   // the pit's side wall (the pit is below the deck)
+        // the kickbacks: the walls between two pin decks. Low beside the front pins, full height from the back row to the machine,
+        // so every deck is its own lit box (and a pin that flies sideways bounces back in)
+        float x = lx + sd * PITCH / 2;
+        const Color kb = Hex(0x262a38), trim = Hex(0x8d96a8);
+        mb.Add(prim.rbox, TRS({ x, 0.21f, 18.175f }, { 0, 0, 0 }, { 0.08f, 0.58f, 0.85f }), kb);
+        mb.Add(prim.rbox, TRS({ x, upper ? 0.49f : 0.315f, 19.475f }, { 0, 0, 0 }, { 0.08f, upper ? 0.98f : 1.33f, 1.75f }), kb);
+        mb.Add(prim.rbox, TRS({ x, 0.51f, 18.175f }, { 0, 0, 0 }, { 0.1f, 0.03f, 0.87f }), trim);
+        mb.Add(prim.rbox, TRS({ x, 0.99f, 19.475f }, { 0, 0, 0 }, { 0.1f, 0.03f, 1.77f }), trim);
+        mb.Add(prim.rbox, TRS({ x, 0.75f, 18.6f }, { 0, 0, 0 }, { 0.1f, 0.5f, 0.03f }), trim);
       }
-      if (!upper) {
-        mb.Add(prim.cube, TRS({ lx, -0.4f, 20.48f }, { 0, 0, 0 }, { PITCH, 0.05f, 1.95f }), Hex(0x2a2a34));   // the pit floor
-        mb.Add(prim.rbox, TRS({ lx, 0.41f, 21.3f }, { 0, 0, 0 }, { 1.5f, 1.58f, 0.14f }), Hex(0x2c2d3a));    // the pit cushion (padded rubber)
-        for (float y : { -0.05f, 0.3f, 0.65f }) mb.Add(prim.cube, TRS({ lx, y, 21.225f }, { 0, 0, 0 }, { 1.5f, 0.04f, 0.02f }), Hex(0x454656));   // its ribs
+      if (!upper) {   // the pit: a short black belt that carries the pins back into the machine
+        mb.Add(prim.cube, TRS({ lx, -0.375f, 19.925f }, { 0, 0, 0 }, { PITCH - 0.08f, 0.05f, 0.85f }), Hex(0x1c1d26));
+        for (int r = 0; r < 6; r++) mb.Add(prim.cube, TRS({ lx, -0.345f, 19.56f + r * 0.14f }, { 0, 0, 0 }, { PITCH - 0.1f, 0.012f, 0.03f }), Hex(0x2a2c38));
+      }
+      {   // the pit curtain: heavy black padded drapes hanging from the machine to the pit floor, in folds
+        for (int f = 0; f < 12; f++) { float fx = lx - (PITCH - 0.1f) / 2 + (f + 0.5f) * (PITCH - 0.1f) / 12;
+          mb.Add(prim.rbox, TRS({ fx, upper ? 0.49f : 0.315f, 20.33f - (f % 2) * 0.03f }, { 0, 0, 0 }, { (PITCH - 0.1f) / 12 + 0.01f, upper ? 0.98f : 1.33f, 0.06f }), f % 2 ? Hex(0x1b1c24) : Hex(0x24252f)); }
       }
       // the pinsetter, built around an open front: a top block, a beam under the opening, a pillar each side, a lit back wall inside
-      mb.Add(prim.rbox, TRS({ lx, 2.33f, 21.3f }, { 0, 0, 0 }, { PITCH - 0.03f, 1.05f, 1.3f }), steel);
-      mb.Add(prim.rbox, TRS({ lx, 1.1f, 21.3f }, { 0, 0, 0 }, { PITCH - 0.03f, 0.25f, 1.3f }), steel);
-      for (int sd = -1; sd <= 1; sd += 2) mb.Add(prim.rbox, TRS({ lx + sd * (0.57f + (PITCH / 2 - 0.57f) / 2), 1.5f, 21.3f }, { 0, 0, 0 }, { PITCH / 2 - 0.57f, 0.62f, 1.3f }), steel);
-      mb.Add(prim.cube, TRS({ lx, 1.5f, 21.92f }, { 0, 0, 0 }, { 1.16f, 0.62f, 0.04f }), inner);
-      mb.Add(prim.cube, TRS({ lx, 1.225f, 21.3f }, { 0, 0, 0 }, { 1.12f, 0.03f, 1.25f }), Hex(0xb6bdc9));   // the machine's table, with the next rack on it
-      if (!upper && std::abs(k) <= 3) mb.Add(RackMesh(), MatrixTranslate(lx, 1.24f, 20.8f));
-      mb.Add(prim.rbox, TRS({ lx, 1.235f, 20.64f }, { 0, 0, 0 }, { PITCH - 0.03f, 0.05f, 0.04f }), Hex(0xe0b020));   // a hazard stripe along the lip
-      mb.Add(prim.rbox, TRS({ lx, 2.4f, 20.64f }, { 0, 0, 0 }, { 1.3f, 0.3f, 0.03f }), Hex(0x6a7283));                  // a vent panel
-      for (int v = -5; v <= 5; v++) mb.Add(prim.cube, TRS({ lx + v * 0.11f, 2.4f, 20.62f }, { 0, 0, 0 }, { 0.05f, 0.22f, 0.01f }), Hex(0x3b4150));
+      mb.Add(prim.rbox, TRS({ lx, 2.33f, 21.0f }, { 0, 0, 0 }, { PITCH - 0.03f, 1.05f, 1.3f }), steel);
+      mb.Add(prim.rbox, TRS({ lx, 1.1f, 21.0f }, { 0, 0, 0 }, { PITCH - 0.03f, 0.25f, 1.3f }), steel);
+      for (int sd = -1; sd <= 1; sd += 2) mb.Add(prim.rbox, TRS({ lx + sd * (0.57f + (PITCH / 2 - 0.57f) / 2), 1.5f, 21.0f }, { 0, 0, 0 }, { PITCH / 2 - 0.57f, 0.62f, 1.3f }), steel);
+      mb.Add(prim.cube, TRS({ lx, 1.5f, 21.62f }, { 0, 0, 0 }, { 1.16f, 0.62f, 0.04f }), inner);
+      mb.Add(prim.cube, TRS({ lx, 1.225f, 21.0f }, { 0, 0, 0 }, { 1.12f, 0.03f, 1.25f }), Hex(0xb6bdc9));   // the machine's table, with the next rack on it
+      if (!upper && std::abs(k) <= 3) mb.Add(RackMesh(), MatrixTranslate(lx, 1.24f, 20.5f));
+      mb.Add(prim.rbox, TRS({ lx, 1.235f, 20.34f }, { 0, 0, 0 }, { PITCH - 0.03f, 0.05f, 0.04f }), Hex(0xe0b020));   // a hazard stripe along the lip
+      mb.Add(prim.rbox, TRS({ lx, 2.4f, 20.34f }, { 0, 0, 0 }, { 1.3f, 0.3f, 0.03f }), Hex(0x6a7283));                  // a vent panel
+      for (int v = -5; v <= 5; v++) mb.Add(prim.cube, TRS({ lx + v * 0.11f, 2.4f, 20.32f }, { 0, 0, 0 }, { 0.05f, 0.22f, 0.01f }), Hex(0x3b4150));
     }
     em = mb.Build(); return em;
   }
@@ -605,8 +614,9 @@ struct Bowling : Classic {
     // the floor outside the lanes is carpet with neon shapes; the approaches are polished wood
     if (carpet.id) {   // the carpet everywhere except the pits: those are open recesses behind the pin decks
       const float PX = LaneX(LMAX) + PITCH / 2; Color cc = Color{ 150, 150, 175, 255 };
-      Floor(carpet, -24, -PX, -16, 28, -0.04f, 3.5f, cc); Floor(carpet, PX, 24, -16, 28, -0.04f, 3.5f, cc); Floor(carpet, -PX, PX, -16, 19.5f, -0.04f, 3.5f, cc); Floor(carpet, -PX, PX, 21.45f, 28, -0.04f, 3.5f, cc);
+      Floor(carpet, -24, -PX, -16, 28, -0.04f, 3.5f, cc); Floor(carpet, PX, 24, -16, 28, -0.04f, 3.5f, cc); Floor(carpet, -PX, PX, -16, -6.6f, -0.04f, 3.5f, cc); Floor(carpet, -PX, PX, 20.35f, 28, -0.04f, 3.5f, cc);
     } else lit.Draw(prim.plane, TRS({ 0, -0.04f, 6 }, { 0, 0, 0 }, { 48, 1, 44 }), Hex(0x1a1033));
+    { const float PX = LaneX(LMAX) + PITCH / 2; lit.Draw(prim.cube, TRS({ 0, -0.13f, 9.75f }, { 0, 0, 0 }, { PX * 2, 0.04f, 19.5f }), Hex(0x0d0d14)); }   // the bed under the lanes (seen down the gutters)
     lit.Rough(0.12f); lit.Pattern(PAT_LANE); lit.Draw(prim.cube, TRS({ 0, -0.02f, -3.3f }, { 0, 0, 0 }, { PITCH * 11 + 0.6f, 0.04f, 6.6f }), Hex(0xcf9658)); lit.Pattern(PAT_NONE); lit.Rough(0.5f);
     for (float z : { -1.5f, -2.6f }) for (int k = LMIN; k <= LMAX; k++) for (int d = -1; d <= 1; d++) lit.Draw(prim.cyl, TRS({ LaneX(k) + d * 0.16f, 0.0f, z }, { 0, 0, 0 }, { 0.05f, 0.005f, 0.05f }), Hex(0x2b2b30));   // stance dots
     for (int k = LMIN; k <= LMAX; k++) {
@@ -638,7 +648,9 @@ struct Bowling : Classic {
           DrawCube({ lx + hx * 0.55f, 3.52f + r * 0.1f, 2.99f }, 0.065f, 0.065f, 0.01f, mp.Up(i) ? Fade(WHITE, 0.95f) : Fade(sc, 0.18f)); } }   // the pins on the monitor, live: standing ones lit, fallen ones dark
       DrawCube({ lx, 3.45f + fmodf(time * 0.5f + k * 0.13f, 1.f) * 0.5f, 2.985f }, 0.9f, 0.012f, 0.005f, Fade(sc, 0.35f));   // a scan line
       DrawCube({ lx, 0.01f, 9.85f }, 1.0f, 0.002f, 19.6f, Color{ 255, 238, 200, 10 });         // a sheen of light down the boards
-      DrawCube({ lx, 1.775f, 20.7f }, 1.08f, 0.03f, 0.05f, Color{ 255, 250, 235, 235 });         // the lamp bar inside the machine's open front
+      DrawCube({ lx, 1.775f, 20.4f }, 1.08f, 0.03f, 0.05f, Color{ 255, 250, 235, 235 });         // the lamp bar inside the machine's open front
+      { float x = lx + PITCH / 2; Color nc = Fade(ColorFromHSV(fmodf(time * 18 + k * 33, 360), 0.7f, 1), 0.85f);   // a neon edge along the top of each kickback
+        DrawCube({ x, 1.01f, 19.475f }, 0.035f, 0.02f, 1.75f, nc); DrawCube({ x, 0.53f, 18.175f }, 0.035f, 0.02f, 0.85f, nc); if (k == LMIN) { DrawCube({ lx - PITCH / 2, 1.01f, 19.475f }, 0.035f, 0.02f, 1.75f, nc); DrawCube({ lx - PITCH / 2, 0.53f, 18.175f }, 0.035f, 0.02f, 0.85f, nc); } }
       DrawCube({ lx, 0.015f, 18.75f }, 1.0f, 0.004f, 1.3f, Color{ 255, 244, 220, 12 });          // it floods the pin deck with light
     }
     for (int i = 0; i < 70; i++) {   // the mirror ball sparkles: each mirror tile catches the light in turn
@@ -724,7 +736,7 @@ struct Bowling : Classic {
     } else S = { { bxw * 0.85f, 1.62f, -5.5f }, { bxw * 0.35f, 0.5f, 15.0f }, 56 }; }
     if (g_dbg == 31) { S = { { LaneX(BIRTHDAY) + 2.6f, 1.55f, -5.2f }, { LaneX(BIRTHDAY) - 0.2f, 1.1f, -1.2f }, 50 }; k = 9; direct = false; }      // debug: the birthday lane
     if (g_dbg == 32) { S = { { LaneX(FOOD) - 2.6f, 1.55f, -5.2f }, { LaneX(FOOD) + 0.2f, 1.0f, -1.5f }, 50 }; k = 9; direct = false; }               // debug: the buffet
-    if (g_dbg == 34) { S = { { 0.15f, 1.15f, 16.6f }, { 0.0f, 0.55f, 20.8f }, 52 }; k = 9; direct = false; }   // debug: the pit and the pinsetter
+    if (g_dbg == 34) { S = { { 0.15f, 1.15f, 16.6f }, { 0.0f, 0.55f, 20.5f }, 52 }; k = 9; direct = false; }   // debug: the pit and the pinsetter
     if (g_dbg == 33) { S = { { LaneX(1) + 0.9f, 1.55f, -5.5f }, { LaneX(1), 1.0f, 2.0f }, 50 }; k = 9; direct = false; }                              // debug: a neighbour bowling
     if (direct) { rig.p = S.p; rig.t = S.t; rig.f = S.f; rig.vp = rig.vt = {}; rig.vf = 0; rig.on = true; cam.position = S.p; cam.target = S.t; cam.fovy = S.f; }   // scripted: the rig follows along so a cut back to a spring shot is seamless
     else { Camera3D rc = rig.Go(S.p, S.t, S.f, k); cam.position = rc.position; cam.target = rc.target; cam.fovy = rc.fovy; }
