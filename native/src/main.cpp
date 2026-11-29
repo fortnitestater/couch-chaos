@@ -26,7 +26,8 @@ EM_JS(void, js_rr, (float x, float y, float w, float h, float r, int f1, int f2,
 });
 EM_JS(void, js_finish, (const char* s), { if (Module.game) Module.game.finish(UTF8ToString(s)); });
 
-static inline Color HudA(Color c) { if (g_hudA < 0.999f) c.a = (unsigned char)(c.a * g_hudA); return c; }
+int g_noHud = 0;   // debug (cc_dbg 980 / 981): no overlays at all, for clean footage
+static inline Color HudA(Color c) { if (g_noHud) { c.a = 0; return c; } if (g_hudA < 0.999f) c.a = (unsigned char)(c.a * g_hudA); return c; }
 void Text(float x, float y, float size, Color c, const std::string& s, int align, int style, float w) { c = HudA(c); if (c.a == 0 || s.empty()) return; js_text(x, y, size, (int)(((unsigned)c.r << 24) | ((unsigned)c.g << 16) | ((unsigned)c.b << 8) | c.a), s.c_str(), align, style, w); }
 float Measure(const std::string& s, float size, int style) { return js_measure(s.c_str(), size, style); }
 void TextClip(float x, float y, float w, float h) { js_clip(x, y, w, h); }
@@ -52,7 +53,7 @@ void Banner(const std::string& s, int ms, const char* c) { js_banner(s.c_str(), 
 void Buzz(int pid, int ms) { js_buzz(pid, ms); }
 void Send(int pid, const std::string& json) { js_send(pid, json.c_str()); }
 static int RGBA(Color c) { return (int)(((unsigned)c.r << 24) | ((unsigned)c.g << 16) | ((unsigned)c.b << 8) | c.a); }
-void Img(const std::string& k, float x, float y, float w, float h, float r, float a, float pan, float zoom) { a *= g_hudA; if (a > 0.005f) js_img(k.c_str(), x, y, w, h, r, a, pan, zoom); }
+void Img(const std::string& k, float x, float y, float w, float h, float r, float a, float pan, float zoom) { if (g_noHud) return; a *= g_hudA; if (a > 0.005f) js_img(k.c_str(), x, y, w, h, r, a, pan, zoom); }
 void RRect(float x, float y, float w, float h, float r, Color f1, Color f2, Color st, float lw, bool grad, bool gold) { f1 = HudA(f1); f2 = HudA(f2); st = HudA(st); if (!f1.a && !f2.a && !st.a) return; js_rr(x, y, w, h, r, RGBA(f1), RGBA(f2), RGBA(st), lw, grad, gold); }
 
 Color ParseColor(const std::string& hex) { unsigned v = 0x888888; if (hex.size() >= 7 && hex[0] == '#') v = (unsigned)strtoul(hex.substr(1, 6).c_str(), nullptr, 16); return Hex(v); }
@@ -60,16 +61,52 @@ Color ParseColor(const std::string& hex) { unsigned v = 0x888888; if (hex.size()
 // ---------- lighting: sun + ambient + specular + distance fog (GLSL ES 1.0 for WebGL) ----------
 static const char* VS = R"(#version 100
 attribute vec3 vertexPosition; attribute vec3 vertexNormal; attribute vec2 vertexTexCoord; attribute vec4 vertexColor;
-uniform mat4 mvp; uniform mat4 matModel;
-varying vec3 vN; varying vec3 vW; varying vec2 vUV; varying vec4 vC;
-void main() { vC = vertexColor; vW = (matModel * vec4(vertexPosition, 1.0)).xyz; vN = normalize((matModel * vec4(vertexNormal, 0.0)).xyz); vUV = vertexTexCoord; gl_Position = mvp * vec4(vertexPosition, 1.0); })";
+uniform mat4 mvp; uniform mat4 matModel; uniform float crowdT;
+// a crowd (BuildCrowd) animates itself here, every fan on their own beat: x = excitement (bouncing), y = cheering (arms up, camera flashes),
+// z = where the stadium wave is (an angle round the stands), w = 1 while a crowd is drawn; crowdWave = how strong the wave is
+uniform vec4 crowd; uniform float crowdWave;
+varying vec3 vN; varying vec3 vW; varying vec2 vUV; varying vec4 vC; varying float vGlow;
+void main() {
+  vec3 p = vertexPosition; vec2 uv = vertexTexCoord; vGlow = 0.0;
+  if (crowd.w > 0.5) {
+    uv = vec2(0.0);
+    float id = vertexTexCoord.x, role = vertexTexCoord.y;
+    float hot = fract(id * 7.31 + 0.17), ph = id * 6.2832, rate = 6.5 + 5.0 * fract(id * 3.71);
+    float exc = crowd.x * (0.3 + 0.7 * hot);
+    float da = mod(atan(p.z, p.x) - crowd.z + 3.14159, 6.28318) - 3.14159;
+    float wave = crowdWave * exp(-da * da * 9.0);   // the wave passing this part of the stands
+    if (role > 0.5) {
+      vec3 f = normalize(vec3(-p.x, 0.0, -p.z) + vec3(0.0001, 0.0, 0.0)), xr = vec3(f.z, 0.0, -f.x);   // every fan faces the middle: their forward and their right
+      float wild = step(0.6, hot), calm = step(hot, 0.15);
+      float up = clamp(max(crowd.y * wild * (0.85 + 0.15 * sin(crowdT * 9.0 + ph)), wave), 0.0, 1.0);    // arms in the air, pumping
+      float clap = clamp(max(crowd.y, exc * 0.8) * (1.0 - 0.7 * calm), 0.0, 1.0) * (1.0 - up);           // the rest clap
+      float bounce = max(0.0, sin(crowdT * rate + ph));
+      float lift = 0.012 * sin(crowdT * (0.9 + hot) + ph * 3.0) + bounce * bounce * 0.13 * exc + 0.3 * max(wave, crowd.y * wild * 0.8);   // breathing; bouncing; on their feet
+      float w = 1.0;
+      if (role > 5.5) w = role - 6.0;                 // a leg: the foot stays on the step, the hip rises
+      else if (role > 3.5) { float aw = role - 4.0; p += xr * aw * (0.03 + 0.12 * max(crowd.y, exc)) * sin(crowdT * 7.0 + ph); }   // an arm already up: waving
+      else if (role > 1.5) {                          // an arm on the lap: over the head to cheer, or up to the chest to clap
+        float aw = fract(role), side = role > 2.995 ? 1.0 : -1.0;
+        p += aw * up * (vec3(0.0, 0.95, 0.0) - f * 0.25 + xr * side * 0.06);
+        p += aw * clap * (vec3(0.0, 0.32, 0.0) + f * 0.02 - xr * side * (0.08 - 0.06 * (0.5 + 0.5 * sin(crowdT * 14.0 + ph))));
+      }
+      p.y += lift * w;
+    }
+    if (vertexColor.a < 0.6) {   // a phone's flash: a burst now and then when something happens
+      float act = max(crowd.y, crowd.x * 0.35);
+      float r = fract(sin(floor(crowdT * 9.0) * 12.9898 + id * 78.233) * 43758.5453);
+      vGlow = step(1.0 - 0.3 * act, r) * step(0.02, act) * 6.0;
+    }
+  }
+  vC = vertexColor; vW = (matModel * vec4(p, 1.0)).xyz; vN = normalize((matModel * vec4(vertexNormal, 0.0)).xyz); vUV = uv; gl_Position = mvp * vec4(p, 1.0);
+})";
 static const char* FS = R"(#version 100
 #ifdef GL_FRAGMENT_PRECISION_HIGH
 precision highp float;
 #else
 precision mediump float;
 #endif
-varying vec3 vN; varying vec3 vW; varying vec2 vUV; varying vec4 vC;
+varying vec3 vN; varying vec3 vW; varying vec2 vUV; varying vec4 vC; varying float vGlow;
 uniform sampler2D texture0; uniform vec4 uvR; uniform sampler2D reflTex; uniform float reflOn; uniform vec2 reflPx;
 uniform vec4 colDiffuse; uniform vec3 lightDir; uniform vec3 camPos; uniform vec3 fogColor; uniform float fogDensity; uniform float ambient;
 uniform float pattern; uniform vec4 casters[24]; uniform float nCast; uniform float time; uniform vec3 sunCol; uniform vec3 skyCol;
@@ -209,6 +246,7 @@ void main() {
     if (reflOn > 1.5) col = texture2D(reflTex, suv).rgb * 2.0;   // debug (cc_dbg 38): the mirror image alone
   } else col = mix(col, skyCol * 0.18, F * shiny * 0.15);
   col += base * loc + locS;
+  col += vec3(1.0, 0.97, 0.9) * vGlow;   // a phone flash in the crowd
   // an explosion / goal / strike flash lights up everything around it
   if (flashC.r + flashC.g + flashC.b > 0.001) { vec3 fl = flashP.xyz - vW; float fd = length(fl); col += base * flashC * (max(dot(n, fl / max(fd, 0.001)), 0.0) * 0.75 + 0.25) / (1.0 + fd * fd / (flashP.w * flashP.w)); }
   // ACES filmic curve: bright surfaces roll off instead of clipping to pure white
@@ -241,6 +279,7 @@ void Lit::Init() {
   mat = LoadMaterialDefault(); mat.shader = shader;
   locFlP = GetShaderLocation(shader, "flashP"); locFlC = GetShaderLocation(shader, "flashC");
   locUV = GetShaderLocation(shader, "uvR"); NoTex();
+  locCrowd = GetShaderLocation(shader, "crowd"); locCrowdW = GetShaderLocation(shader, "crowdWave"); locCrowdT = GetShaderLocation(shader, "crowdT"); CrowdOff();
   shader.locs[SHADER_LOC_MAP_ROUGHNESS] = GetShaderLocation(shader, "reflTex"); locReflOn = GetShaderLocation(shader, "reflOn"); locReflPx = GetShaderLocation(shader, "reflPx"); ReflOff();
   locLVP = GetShaderLocation(shader, "lightVP"); locShOn = GetShaderLocation(shader, "shOn"); locShTex = GetShaderLocation(shader, "shTex");
   shSh = LoadShaderFromMemory(SH_VS, SH_FS); shMat = LoadMaterialDefault(); shMat.shader = shSh;
@@ -274,7 +313,7 @@ void Lit::ShadowPass() {
   rec.clear(); haveCam = false;
 }
 void Lit::Begin(const Camera3D& cam, Vector3 fogColor, float fogDensity) {
-  NoTex(); ReflOff(); sunDir = { -0.45f, -1.0f, -0.35f }; sunCol = { 1.0f, 0.92f, 0.78f }; amb = 0.4f; camFill = 0.08f; roughV = 0.5f; plP.clear(); plC.clear();   // the defaults; a scene changes them with Mood / Light right after
+  NoTex(); ReflOff(); CrowdOff(); sunDir = { -0.45f, -1.0f, -0.35f }; sunCol = { 1.0f, 0.92f, 0.78f }; amb = 0.4f; camFill = 0.08f; roughV = 0.5f; plP.clear(); plC.clear();   // the defaults; a scene changes them with Mood / Light right after
   Vector3 L = Vector3Normalize(sunDir);
   // sky fill tinted by the scene's fog colour; dark scenes (night, rooms) get a cooler, dimmer fill
   float lum = fogColor.x * 0.3f + fogColor.y * 0.55f + fogColor.z * 0.15f;
@@ -307,6 +346,9 @@ void Lit::Light(Vector3 p, Vector3 c, float r) {
   SetShaderValueV(shader, locPlP, plP.data(), SHADER_UNIFORM_VEC4, (int)plP.size()); SetShaderValueV(shader, locPlC, plC.data(), SHADER_UNIFORM_VEC4, (int)plC.size());
 }
 void Lit::Tex(Texture2D t, Vector4 r) { mat.maps[MATERIAL_MAP_DIFFUSE].texture = t; uvR = r; SetShaderValue(shader, locUV, &uvR, SHADER_UNIFORM_VEC4); }
+void Lit::Crowd(float excite, float cheer, float waveAt, float wave) { Vector4 v = { excite, cheer, waveAt, 1 }; SetShaderValue(shader, locCrowd, &v, SHADER_UNIFORM_VEC4); SetShaderValue(shader, locCrowdW, &wave, SHADER_UNIFORM_FLOAT);
+  float tt = fmodf(time, 1000.f); SetShaderValue(shader, locCrowdT, &tt, SHADER_UNIFORM_FLOAT); }   // its own clock: a uniform shared with the fragment shader must match its precision, which TVs may not
+void Lit::CrowdOff() { Vector4 v = { 0, 0, 0, 0 }; float z = 0; SetShaderValue(shader, locCrowd, &v, SHADER_UNIFORM_VEC4); SetShaderValue(shader, locCrowdW, &z, SHADER_UNIFORM_FLOAT); }
 void Lit::NoTex() { mat.maps[MATERIAL_MAP_DIFFUSE].texture = Texture2D{ rlGetTextureIdDefault(), 1, 1, 1, PIXELFORMAT_UNCOMPRESSED_R8G8B8A8 }; uvR = { 0, 0, 1, 1 }; SetShaderValue(shader, locUV, &uvR, SHADER_UNIFORM_VEC4); }
 void Lit::ReflOn(Texture2D t, float w, float h) { mat.maps[MATERIAL_MAP_ROUGHNESS].texture = t; float on = 1; Vector2 px = { w, h }; SetShaderValue(shader, locReflOn, &on, SHADER_UNIFORM_FLOAT); SetShaderValue(shader, locReflPx, &px, SHADER_UNIFORM_VEC2); }
 void Lit::ReflOff() { mat.maps[MATERIAL_MAP_ROUGHNESS].texture = Texture2D{ rlGetTextureIdDefault(), 1, 1, 1, PIXELFORMAT_UNCOMPRESSED_R8G8B8A8 }; float off = 0; SetShaderValue(shader, locReflOn, &off, SHADER_UNIFORM_FLOAT); }
@@ -551,7 +593,10 @@ static void Blit(Texture2D src, RenderTexture2D dst, Shader sh) {
 extern int g_post;
 void PostBegin() { glDepthFunc(GL_LEQUAL); glDepthRangef(0, 1); if (!postOk || !g_post) { BeginDrawing(); LogicalOrtho(); return; } BeginTextureMode(rtMain); LogicalOrtho(); }
 // ---------- cinematic camera: a slow establishing glide into every game, then a gentle handheld drift ----------
+static bool g_camOv = false; static Camera3D g_camOvC{};   // debug (cc_dbgcam): look from anywhere, for close-up checks
+extern "C" EMSCRIPTEN_KEEPALIVE void cc_dbgcam(float px, float py, float pz, float tx, float ty, float tz, float fov) { g_camOv = fov > 0; g_camOvC = { { px, py, pz }, { tx, ty, tz }, { 0, 1, 0 }, fov, CAMERA_PERSPECTIVE }; }
 Camera3D CineCam(Camera3D c) {
+  if (g_camOv) return g_camOvC;
   if (!g_cineOn) return c;
   float t = g_cineT;
   Vector3 d = Vector3Subtract(c.position, c.target); float L = Vector3Length(d); if (L < 1e-3f) return c;
@@ -719,6 +764,7 @@ extern "C" {
 EMSCRIPTEN_KEEPALIVE void cc_quality(int on) { g_aoOn = on ? 1 : 0; }
 static int g_galPage = -1; static float g_galT = 0;   // debug pose gallery (see DrawGallery)
 EMSCRIPTEN_KEEPALIVE void cc_dbg(int m) {
+  if (m == 980 || m == 981) { g_noHud = m == 980; return; }
   if (m >= 40 && m < 50) {   // debug: play a test moment on whatever the camera looks at
     Camera3D c = g_finalCam; cine::Shot s; s.kind = m - 40; s.at = c.target; s.size = Vector3Distance(c.position, c.target) * 0.1f;
     s.c = Hex(0xffd43b); s.caption = "TEST"; s.sub = "debug"; s.floorY = c.target.y - s.size; s.hero = false; cine::Play(s); return;

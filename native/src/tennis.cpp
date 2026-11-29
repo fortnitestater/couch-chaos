@@ -76,6 +76,7 @@ struct Tennis : Classic {
   std::string phase = "intro", call, radar; float t = 2.5f, callT = 0, radarT = 0, hitAt = -1, tossT = -1; int recv = -1; Vector3 hitPt{};
   std::vector<Vector4> crowd; bool fin = false; int rally = 0; std::vector<int> hits;
   std::vector<Vector3> trail; Mesh crowdMesh{}; int camShot = -1; float shotT = 0;
+  float fanEx = 0.3f, fanCheer = 0, waveAt = 0, waveK = 0, waveT = 0;   // the crowd: excitement, cheering, the stadium wave (where, how strong, how long left)
   // presentation: LED ads, officials who talk, ball feel, Hawk-Eye reviews
   Texture2D adTex{}, scrTex{};
   float spinA = 0, spinR = 30, squash = 0, squeakT = 0; Vector3 spinAx{ 1, 0, 0 }; float camSide = 0;   // spin: topspin in rad/s (negative = backspin)
@@ -349,6 +350,7 @@ struct Tennis : Classic {
     if (phase == "point") return;
     sinceVar++; std::string pre = Prefix(why);
     bool big = level < 2 && (why.find("ACE") != std::string::npos || why.find("SMASH") != std::string::npos || why.find("FIREBALL") != std::string::npos || why.find("BULLSEYE") != std::string::npos || why.find("VOLLEY") != std::string::npos);   // an ace, a smash, a fireball or a bullseye count double
+    fanCheer = big || rally >= 6 ? 1.f : 0.55f; if (rally >= 10) waveT = 5;   // a long rally gets a standing wave
     pts[team] += big ? 2 : 1; ptTeam = team; phase = "point"; t = 2.6f; live = false; call = why + (big ? "  +2" : ""); callT = 2.2f; Sfx(why.find("ACE") != std::string::npos ? "cheer" : "applause");
     for (auto& q : on) { float& hv = Heat(q); if (q.team == team) hv = fminf(1.f, hv + 0.2f); else hv *= 0.5f; }
     int a = pts[team], b = pts[1 - team];
@@ -367,6 +369,12 @@ struct Tennis : Classic {
   std::string Score(int tm) { if (Quick()) return I(pts[tm]); int a = pts[tm], b = pts[1 - tm]; if (a >= 3 && b >= 3) return a == b ? "40" : a > b ? "AD" : "40"; const char* S[] = { "0", "15", "30", "40" }; return S[std::min(3, a)]; }
   void Update(float dt) override {
     time += dt; fx.Update(dt); conf.Update(dt); callT -= dt; radarT -= dt; t -= dt; freezeT -= dt; superT -= dt;
+    { // the crowd: hushed during the rally, up on its feet after a winner; the wave goes round before the first serve and after the match
+      float want = phase == "rally" ? 0.04f : phase == "serve" ? 0.12f : phase == "point" ? 1.f : phase == "end" ? 1.f : 0.45f;
+      fanEx += (want - fanEx) * fminf(1.f, dt * (want > fanEx ? 6.f : 1.5f));
+      fanCheer = phase == "end" ? 1.f : fmaxf(0.f, fanCheer - dt * 0.55f);
+      waveT -= dt; if ((phase == "intro" || phase == "end") && waveT < -4) waveT = 7;
+      waveK += ((waveT > 0 ? 1.f : 0.f) - waveK) * fminf(1.f, dt * 1.5f); waveAt += dt * 1.9f; }
     tnT -= dt; if (tnT <= 0) { tnT = 0.033f; SendTn(); }   // 30 times a second: the court on the phone moves smoothly
     talkT -= dt; judgeT -= dt; squeakT -= dt; spinA += spinR * dt; squash = fmaxf(0, squash - dt * 9);
     for (auto& m : marks) m.life -= dt;
@@ -609,9 +617,8 @@ struct Tennis : Classic {
       for (int k = 0; k < 8; k++) { float a = k * 0.8f - 2.8f + time * 0.002f, r = 170 + (k % 3) * 25;
         DrawProp(cloud[k % 3], MatrixMultiply(MatrixMultiply(MatrixScale(1 + (k % 2) * 0.3f, 0.8f + (k % 3) * 0.15f, 1), MatrixRotateY(-a)), MatrixTranslate(sinf(a) * r, 46.f + (k % 3) * 9, cosf(a) * r + 30)), Hex(0xf4f7ff)); }
       lit.noRec = nr; }
-    float ex = phase == "point" ? 1.f : 0.25f;
     if (!crowdMesh.vertexCount) { std::vector<Vector4> seats; for (auto& c : crowd) seats.push_back({ c.x, c.y - 0.05f, c.z, atan2f(-c.x, -c.z) }); crowdMesh = BuildCrowd(seats, 7); }
-    { bool nr = lit.noRec; lit.noRec = true; DrawProp(crowdMesh, MatrixTranslate(0, fabsf(sinf(time * 7)) * 0.05f * ex, 0)); lit.noRec = nr; }
+    { bool nr = lit.noRec; lit.noRec = true; lit.Crowd(fanEx, fanCheer, waveAt, waveK); DrawProp(crowdMesh, MatrixIdentity()); lit.CrowdOff(); lit.noRec = nr; }
     // LED ad boards: the other Couch Chaos games, scrolling round the court like a real tour event
     if (adTex.id) {
       float bw = 2 * DW + 6, u = fmodf(time * 0.018f, 1.f);

@@ -46,7 +46,7 @@ struct Fi {
 struct Fight : Classic {
   Fi f[2]; std::vector<int> q; int bout = 0, BOUTS = 2, rd = 1, ROUNDS = 2; std::vector<int> pts, wins, kos;
   std::string phase = "intro", method, verdict; float t = 2.8f, clock = 0, bellT = 0, restT = 0, hitstop = 0, sendT = 0, flashA = 0; int winner = -1;
-  const float RT = 40.f; Vector3 camDir{ 0, 0, 1 }; float roar = 0;   // roar: the crowd jumps when something big happens
+  const float RT = 40.f; Vector3 camDir{ 0, 0, 1 }; float roar = 0, waveAt = 0, waveK = 0, hype = 0;   // hype: the crowd's cheering, slower to settle than the roar   // roar: the crowd jumps when something big happens
   struct Pop { Vector3 p; std::string s; Color c; float t; float big; }; std::vector<Pop> pops;
   struct Blood { Vector3 p; float r, a; }; std::vector<Blood> pools;
   Mesh octa{}; Mesh crowdMesh{}; std::vector<Vector4> crowd;
@@ -149,6 +149,10 @@ struct Fight : Classic {
     }
     s.face = bf;
     s.maxR = APO - 0.35f; cine::Play(s);
+  }
+  void DebugShot(int k) override {   // debug: a knockdown in the middle of the cage, for filming
+    if (k != cine::KO || f[0].pid < 0 || f[1].pid < 0) return;
+    f[0].pos = { -0.45f, 0.12f, 0.1f }; f[1].pos = { 0.45f, 0.12f, -0.1f }; f[0].yaw = PI / 2; f[1].yaw = -PI / 2; Knockdown(f[0], f[1]);
   }
   void Knockdown(Fi& a, Fi& d) {
     d.st = Fi::DOWN; d.downT = 0; d.tap = 0; d.tapNeed = 7 + 2.f * d.knockdowns + d.dH / 28.f; d.knockdowns++; a.kds++; a.kdsR++; d.atk = -1; d.blk = false; d.vel = {};
@@ -314,6 +318,8 @@ struct Fight : Classic {
   }
   void Update(float dt) override {
     time += dt; fx.Update(dt); conf.Update(dt); roar = fmaxf(0.f, roar - dt * 0.5f);
+    waveK += ((phase == "rest" ? 1.f : 0.f) - waveK) * fminf(1.f, dt * 1.2f); waveAt += dt * 2.1f;   // between rounds the arena does the wave
+    hype = fmaxf(hype - dt * 0.28f, roar >= 0.95f ? 1.f : Clamp((roar - 0.45f) * 1.6f, 0.f, 1.f));   // a knockdown keeps them on their feet for a few seconds
     for (auto& p : pops) p.t -= dt * 0.8f; pops.erase(std::remove_if(pops.begin(), pops.end(), [](const Pop& p) { return p.t <= 0; }), pops.end());
     for (auto& b : pools) b.a = fmaxf(0.f, b.a - dt * 0.004f);
     flashA = fmaxf(0.f, flashA - dt);
@@ -380,7 +386,8 @@ struct Fight : Classic {
     DrawCube({ 0, 9.4f, 0 }, 3.2f, 1.7f, 3.2f, Hex(0x1c2038));   // the big screen over the cage
     DrawCube({ 0, 9.4f, 1.63f }, 2.9f, 1.4f, 0.05f, Hex(0x3b5bdb));
     if (!crowdMesh.vertexCount) crowdMesh = BuildCrowd(crowd, 11);
-    float ex = (phase == "fight" ? 0.04f : 0.02f) + 0.16f * Clamp(roar, 0.f, 1.f); DrawProp(crowdMesh, MatrixTranslate(0, fabsf(sinf(time * (6 + 6 * roar))) * ex, 0));
+    { bool nr = lit.noRec; lit.noRec = true; lit.Crowd(fminf(1.f, (phase == "fight" ? 0.3f : phase == "result" ? 1.f : 0.15f) + 0.7f * fmaxf(Clamp(roar, 0.f, 1.f), hype)), phase == "result" ? 1.f : hype, waveAt, waveK);
+      DrawProp(crowdMesh, MatrixIdentity()); lit.CrowdOff(); lit.noRec = nr; }
   }
   const char* ClipFor(Fi& x, float& t, bool& scrub, const char*& c2, float& t2, bool& scrub2, float& mix) {
     scrub = false; scrub2 = false; c2 = nullptr; mix = 0; t2 = 0;

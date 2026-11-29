@@ -76,6 +76,13 @@ void MeshBuilder::Add(const Mesh& m, Matrix xf, Color col) {
     Tri(P(a), P(b), P(d), N(a), N(b), N(d), cc);
   }
 }
+Mesh MeshBuilder::BuildGPU() {
+  Mesh m{}; m.vertexCount = (int)v.size() / 3; m.triangleCount = m.vertexCount / 3;
+  m.vertices = v.data(); m.normals = n.data(); m.texcoords = t.data(); m.colors = c.data();
+  UploadMesh(&m, false);
+  m.vertices = m.normals = m.texcoords = nullptr; m.colors = nullptr;   // the GPU has it; UnloadMesh frees nothing on the CPU side
+  return m;
+}
 Mesh MeshBuilder::Build() {
   Mesh m{}; m.vertexCount = (int)v.size() / 3; m.triangleCount = m.vertexCount / 3;
   m.vertices = (float*)MemAlloc(v.size() * sizeof(float)); memcpy(m.vertices, v.data(), v.size() * sizeof(float));
@@ -296,9 +303,14 @@ Mesh BuildCrowd(const std::vector<Vector4>& seats, unsigned seed) {
   const Color HAIR[] = { { 28, 22, 18, 255 }, { 70, 45, 25, 255 }, { 110, 75, 40, 255 }, { 205, 165, 90, 255 }, { 150, 150, 150, 255 }, { 140, 60, 30, 255 } };
   const Color CAP[] = { { 245, 245, 245, 255 }, { 200, 40, 50, 255 }, { 30, 45, 90, 255 }, { 230, 200, 60, 255 } };
   const Color SEAT_A = { 34, 72, 160, 255 }, SEAT_B = { 26, 56, 128, 255 };   // stadium blue
+  const Color SIGN[] = { { 250, 250, 245, 255 }, { 255, 212, 59, 255 }, { 255, 107, 157, 255 }, { 102, 217, 232, 255 }, { 255, 146, 43, 255 } };
   int idx = 0;
+  { size_t est = seats.size() * 2700; b.v.reserve(est * 3); b.n.reserve(est * 3); b.t.reserve(est * 2); b.c.reserve(est * 4); }   // no doubling while it grows
+  // the parts of a fan, for the shader (w = how far along the limb): 0 = the seat (still), 1 = the body (lifts), 2 + w / 3 + w = the left / right arm
+  // resting on the lap (up to the chest to clap, or over the head to cheer), 4 + w = an arm already in the air (it waves), 6 + w = a leg (the foot stays put)
+  auto Role = [&](int from, float base, std::function<float(Vector3)> w) { for (int i = from; i < b.Count(); i++) { Vector3 p = { b.v[i * 3], b.v[i * 3 + 1], b.v[i * 3 + 2] }; b.t[i * 2 + 1] = base + 0.99f * Clamp(w(p), 0.f, 1.f); } };
   for (auto& s : seats) {
-    idx++;
+    idx++; b.tagRole = 0; b.tagA = 255;
     float yaw = s.w, cx = cosf(yaw), sx = sinf(yaw);
     auto R = [&](float lx, float ly, float lz) { return Vector3{ s.x + lx * cx + lz * sx, s.y + ly, s.z - lx * sx + lz * cx }; };
     auto Rn = [&](Vector3 n) { return Vector3{ n.x * cx + n.z * sx, n.y, -n.x * sx + n.z * cx }; };
@@ -318,50 +330,73 @@ Mesh BuildCrowd(const std::vector<Vector4>& seats, unsigned seed) {
     OBox({ 0, 0.68f, -0.17f }, { 0.46f, 0.5f, 0.06f }, sc);
     OBox({ 0, 0.2f, 0.0f }, { 0.06f, 0.4f, 0.06f }, { 60, 64, 70, 255 });
     if (rand() % 100 < 12) continue;  // empty seat
+    b.tagId = 0.0005f + (rand() % 997) / 997.f; b.tagRole = 1;   // this fan's own beat and temperament
     float k = rand() % 9 == 0 ? 0.78f : 0.92f + (rand() % 100) / 700.f;  // kids are smaller
     Color top = TOP[rand() % 14], legs = LEGS[rand() % 6], skin = SKIN[rand() % 6], hair = HAIR[rand() % 6];
     bool shorts = rand() % 3 == 0;
-    float lean = ((rand() % 100) / 100.f - 0.3f) * 0.08f;
+    float lean = ((rand() % 100) / 100.f - 0.35f) * 0.22f;   // some sit back, some lean in
+    bool longSleeves = rand() % 5 < 2;   // a long-sleeved top or a jacket: no bare stick arms
     float hipY = 0.47f, hipZ = -0.02f;
     // legs: thighs forward along the seat, shins down to the step, shoes
+    int legs0 = b.Count();
     for (int sd = -1; sd <= 1; sd += 2) {
       float lx = sd * 0.1f * k + (rand() % 10 - 5) * 0.004f;
       Vector3 hip = R(lx, hipY, hipZ), knee = R(lx * 1.1f, hipY + 0.02f, hipZ + 0.44f * k), ank = R(lx * 1.1f, 0.06f, hipZ + 0.5f * k);
-      b.Tube({ hip, knee }, 0.08f * k, 9, legs); b.Sphere(knee, 0.072f * k, shorts ? skin : legs, 5, 8);   // a round knee, not two pipes meeting
-      b.Tube({ knee, ank }, 0.062f * k, 8, shorts ? skin : legs);
-      b.Sphere(R(lx * 1.1f, 0.05f, hipZ + 0.58f * k), 0.07f * k, rand() % 2 ? Color{ 245, 245, 245, 255 } : Color{ 40, 40, 44, 255 }, 4, 8, { 1, 0.6f, 1.6f });
+      b.Tube({ hip, knee }, 0.08f * k, 6, legs); b.Sphere(knee, 0.072f * k, shorts ? skin : legs, 3, 6);   // a round knee, not two pipes meeting
+      b.Tube({ knee, ank }, 0.062f * k, 6, shorts ? skin : legs);
+      b.Sphere(R(lx * 1.1f, 0.05f, hipZ + 0.58f * k), 0.07f * k, rand() % 2 ? Color{ 245, 245, 245, 255 } : Color{ 40, 40, 44, 255 }, 3, 5, { 1, 0.6f, 1.6f });
     }
+    { float y0 = s.y + 0.05f, y1 = s.y + hipY; Role(legs0, 6, [&](Vector3 p) { return (p.y - y0) / (y1 - y0); }); }
+    b.tagRole = 1;
     // torso: a shaped lathe (narrow waist, broad shoulders), flattened front-to-back
     float th = 0.58f * k;
     Matrix xf = MatrixMultiply(MatrixMultiply(MatrixMultiply(MatrixScale(1, 1, 0.66f), MatrixRotateX(lean)), MatrixRotateY(yaw)), MatrixTranslate(R(0, hipY - 0.02f, hipZ - 0.02f).x, s.y + hipY - 0.02f, R(0, hipY, hipZ - 0.02f).z));
-    b.Lathe({ { 0.0f, 0 }, { 0.17f * k, 0.01f }, { 0.18f * k, 0.12f * th }, { 0.165f * k, 0.38f * th }, { 0.2f * k, 0.72f * th }, { 0.2f * k, 0.86f * th }, { 0.12f * k, th }, { 0, th } }, 14,
+    b.Lathe({ { 0.0f, 0 }, { 0.17f * k, 0.01f }, { 0.18f * k, 0.12f * th }, { 0.165f * k, 0.38f * th }, { 0.2f * k, 0.72f * th }, { 0.2f * k, 0.86f * th }, { 0.12f * k, th }, { 0, th } }, 10,
             [&](float, int) { return top; }, xf);
     float shY = hipY + th * 0.88f, headY = hipY + th + 0.2f * k;
-    // arms: on the lap, waving, cheering with both hands, or holding a drink / phone
-    int pose = rand() % 10;
+    // arms: on the lap (they go up when the fan cheers), waving, cheering with both hands, a drink, filming on a phone, or holding up a sign
+    int pose = rand() % 20; bool sign = pose == 7, film = pose == 6;
     for (int sd = -1; sd <= 1; sd += 2) {
+      int arm0 = b.Count();
       Vector3 sh = R(sd * 0.2f * k, shY, hipZ), el, hand;
-      bool up = (pose == 0) || (pose == 1 && sd == 1);
+      bool up = pose <= 1 || sign || ((pose == 2 || pose == 3) && sd == 1), drink = (pose == 4 || pose == 5) && sd == 1, phone = film && sd == 1;
       if (up) { el = R(sd * 0.3f * k, shY + 0.25f * k, hipZ + 0.06f); hand = R(sd * 0.27f * k, shY + 0.52f * k, hipZ + 0.12f); }
-      else if (pose == 2 && sd == 1) { el = R(sd * 0.24f * k, shY - 0.26f * k, hipZ + 0.1f); hand = R(sd * 0.1f * k, shY + 0.02f, hipZ + 0.26f * k); }
+      else if (phone) { el = R(sd * 0.25f * k, shY - 0.1f * k, hipZ + 0.16f); hand = R(sd * 0.09f * k, shY + 0.15f * k, hipZ + 0.36f * k); }
+      else if (drink) { el = R(sd * 0.24f * k, shY - 0.26f * k, hipZ + 0.1f); hand = R(sd * 0.1f * k, shY + 0.02f, hipZ + 0.26f * k); }
       else { el = R(sd * 0.23f * k, shY - 0.27f * k, hipZ + 0.05f); hand = R(sd * 0.11f * k, hipY + 0.06f, hipZ + 0.3f * k); }
-      Color sleeve = (rand() % 3) ? top : skin;
-      b.Sphere(sh, 0.07f * k, top, 5, 8); b.Tube({ sh, el }, 0.06f * k, 8, sleeve); b.Sphere(el, 0.05f * k, skin, 4, 7);   // shoulder and elbow joints
-      b.Tube({ el, hand }, 0.05f * k, 7, skin);
-      b.Sphere(hand, 0.045f * k, skin, 4, 7);
-      if (pose == 2 && sd == 1) b.Tube({ Vector3Add(hand, { 0, -0.04f, 0 }), Vector3Add(hand, { 0, 0.1f, 0 }) }, 0.035f, 6, rand() % 2 ? Color{ 230, 60, 50, 255 } : Color{ 240, 240, 240, 255 });  // a drink
+      Color sleeve = longSleeves || (rand() % 3) ? top : skin, fore = longSleeves ? top : skin;
+      b.Sphere(sh, 0.07f * k, top, 4, 6); b.Tube({ sh, el }, 0.06f * k, 6, sleeve); b.Sphere(el, 0.055f * k, longSleeves ? top : skin, 3, 5);   // shoulder and elbow joints
+      b.Tube({ el, hand }, (longSleeves ? 0.056f : 0.05f) * k, 6, fore);
+      b.Sphere(hand, 0.045f * k, skin, 3, 5);
+      if (drink) b.Tube({ Vector3Add(hand, { 0, -0.04f, 0 }), Vector3Add(hand, { 0, 0.1f, 0 }) }, 0.035f, 6, rand() % 2 ? Color{ 230, 60, 50, 255 } : Color{ 240, 240, 240, 255 });
+      if (phone) {   // filming the action: the phone held up at eye level, its back (and its flash) toward the court
+        float px = sd * 0.08f * k, py = shY + 0.21f * k, pz = hipZ + 0.38f * k;
+        OBox({ px, py, pz }, { 0.075f, 0.15f, 0.012f }, rand() % 2 ? Color{ 30, 32, 38, 255 } : Color{ 200, 205, 215, 255 });
+        b.tagA = 100; OBox({ px - 0.018f, py + 0.05f, pz + 0.01f }, { 0.034f, 0.034f, 0.008f }, { 255, 250, 235, 255 }); b.tagA = 255;
+      }
+      Vector3 d = Vector3Subtract(hand, sh); float dd = fmaxf(Vector3DotProduct(d, d), 1e-4f); auto along = [&](Vector3 p) { return Vector3DotProduct(Vector3Subtract(p, sh), d) / dd; };
+      if (phone || drink || sign) Role(arm0, 1, [](Vector3) { return 0.f; });   // busy hands: the filmer keeps filming, the sign stays up
+      else Role(arm0, up ? 4.f : sd < 0 ? 2.f : 3.f, along);
+      b.tagRole = 1;
+    }
+    if (sign) {   // a hand-made sign held over the head: a coloured board with two lines of marker writing
+      int s0 = b.Count(); Color bc = SIGN[rand() % 5], ink = rand() % 3 ? Color{ 25, 28, 40, 255 } : Color{ 200, 30, 50, 255 };
+      OBox({ 0, shY + 0.6f * k, hipZ + 0.14f }, { 0.72f * k, 0.42f * k, 0.02f }, bc);
+      OBox({ 0, shY + 0.67f * k, hipZ + 0.155f }, { 0.52f * k, 0.07f * k, 0.01f }, ink);
+      OBox({ -0.06f * k, shY + 0.54f * k, hipZ + 0.155f }, { 0.38f * k, 0.06f * k, 0.01f }, ink);
+      Role(s0, 1, [](Vector3) { return 0.f; }); b.tagRole = 1;
     }
     // neck, head, hair (short, long, bald, cap, sun hat)
-    b.Tube({ R(0, hipY + th - 0.02f, hipZ), R(0, headY - 0.08f * k, hipZ + 0.01f) }, 0.056f * k, 8, skin);
+    b.Tube({ R(0, hipY + th - 0.02f, hipZ), R(0, headY - 0.08f * k, hipZ + 0.01f) }, 0.056f * k, 6, skin);
     Vector3 hc = R(0, headY, hipZ + 0.01f);
-    b.Sphere(hc, 0.115f * k, skin, 8, 12, { 0.9f, 1.05f, 0.95f });
-    for (int sd = -1; sd <= 1; sd += 2) b.Sphere(R(sd * 0.036f * k, headY + 0.012f * k, hipZ + 0.01f + 0.1f * k), 0.014f * k, { 30, 24, 22, 255 }, 3, 5);   // eyes
+    b.Sphere(hc, 0.115f * k, skin, 6, 10, { 0.9f, 1.05f, 0.95f });
+    for (int sd = -1; sd <= 1; sd += 2) b.Sphere(R(sd * 0.036f * k, headY + 0.012f * k, hipZ + 0.01f + 0.1f * k), 0.014f * k, { 30, 24, 22, 255 }, 2, 4);   // eyes
     int hs = rand() % 10;
-    if (hs < 4) b.Sphere(R(0, headY + 0.03f * k, hipZ - 0.01f), 0.122f * k, hair, 5, 12, { 0.92f, 0.85f, 0.98f });
-    else if (hs < 6) { b.Sphere(R(0, headY + 0.02f * k, hipZ - 0.02f), 0.124f * k, hair, 6, 12, { 0.95f, 0.9f, 1 }); b.Sphere(R(0, headY - 0.1f * k, hipZ - 0.07f), 0.1f * k, hair, 5, 8, { 1.1f, 1.4f, 0.6f }); }
-    else if (hs < 8) { Color cc = CAP[rand() % 4]; b.Sphere(R(0, headY + 0.04f * k, hipZ), 0.122f * k, cc, 5, 12, { 0.93f, 0.8f, 0.98f }); OBox({ 0, headY + 0.045f * k, hipZ + 0.14f * k }, { 0.16f * k, 0.018f, 0.12f * k }, cc); }
-    else if (hs == 8) { b.Sphere(R(0, headY + 0.05f * k, hipZ), 0.12f * k, { 235, 220, 180, 255 }, 5, 12, { 0.95f, 0.9f, 0.95f }); b.Lathe({ { 0.0f, 0 }, { 0.24f * k, 0 }, { 0.24f * k, 0.01f }, { 0, 0.01f } }, 10, [&](float, int) { return Color{ 235, 220, 180, 255 }; }, MatrixTranslate(hc.x, hc.y + 0.05f * k, hc.z)); }
-    else b.Sphere(R(0, headY + 0.02f * k, hipZ - 0.01f), 0.118f * k, Color{ 120, 120, 120, 255 }, 4, 12, { 0.95f, 0.8f, 0.98f });
+    if (hs < 4) b.Sphere(R(0, headY + 0.03f * k, hipZ - 0.01f), 0.122f * k, hair, 4, 10, { 0.92f, 0.85f, 0.98f });
+    else if (hs < 6) { b.Sphere(R(0, headY + 0.02f * k, hipZ - 0.02f), 0.124f * k, hair, 5, 10, { 0.95f, 0.9f, 1 }); b.Sphere(R(0, headY - 0.1f * k, hipZ - 0.07f), 0.1f * k, hair, 4, 6, { 1.1f, 1.4f, 0.6f }); }
+    else if (hs < 8) { Color cc = CAP[rand() % 4]; b.Sphere(R(0, headY + 0.04f * k, hipZ), 0.122f * k, cc, 4, 10, { 0.93f, 0.8f, 0.98f }); OBox({ 0, headY + 0.045f * k, hipZ + 0.14f * k }, { 0.16f * k, 0.018f, 0.12f * k }, cc); }
+    else if (hs == 8) { b.Sphere(R(0, headY + 0.05f * k, hipZ), 0.12f * k, { 235, 220, 180, 255 }, 4, 10, { 0.95f, 0.9f, 0.95f }); b.Lathe({ { 0.0f, 0 }, { 0.24f * k, 0 }, { 0.24f * k, 0.01f }, { 0, 0.01f } }, 10, [&](float, int) { return Color{ 235, 220, 180, 255 }; }, MatrixTranslate(hc.x, hc.y + 0.05f * k, hc.z)); }
+    else b.Sphere(R(0, headY + 0.02f * k, hipZ - 0.01f), 0.118f * k, Color{ 120, 120, 120, 255 }, 4, 10, { 0.95f, 0.8f, 0.98f });
   }
-  return b.Build();
+  return b.BuildGPU();
 }

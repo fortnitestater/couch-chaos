@@ -7,7 +7,10 @@
 
 struct MeshBuilder {
   std::vector<float> v, n, t; std::vector<unsigned char> c;
-  void Vert(Vector3 p, Vector3 nn, Color col) { v.insert(v.end(), { p.x, p.y, p.z }); n.insert(n.end(), { nn.x, nn.y, nn.z }); t.insert(t.end(), { 0, 0 }); c.insert(c.end(), { col.r, col.g, col.b, 255 }); }
+  // crowd tags (BuildCrowd + the lit shader's crowd mode): texcoord = (which fan, which part), colour alpha < 255 = a light (a phone's flash)
+  float tagId = 0, tagRole = 0; unsigned char tagA = 255;
+  void Vert(Vector3 p, Vector3 nn, Color col) { v.insert(v.end(), { p.x, p.y, p.z }); n.insert(n.end(), { nn.x, nn.y, nn.z }); t.insert(t.end(), { tagId, tagRole }); c.insert(c.end(), { col.r, col.g, col.b, tagA }); }
+  int Count() const { return (int)v.size() / 3; }
   void Tri(Vector3 a, Vector3 b, Vector3 d, Vector3 na, Vector3 nb, Vector3 nd, Color col) { Vert(a, na, col); Vert(b, nb, col); Vert(d, nd, col); }
   // revolve a profile (x = radius, y = height) around the Y axis; colour picked per profile point
   void Lathe(const std::vector<Vector2>& prof, int seg, std::function<Color(float y, int i)> col, Matrix xf = MatrixIdentity());
@@ -18,6 +21,7 @@ struct MeshBuilder {
   // append another mesh (indexed or not), moved by xf and tinted by col (its own vertex colours are kept): many static parts become one draw
   void Add(const Mesh& m, Matrix xf, Color col = WHITE);
   Mesh Build();
+  Mesh BuildGPU();   // upload straight from the builder's arrays and keep no CPU copy (a stadium crowd is millions of vertices; WebAssembly memory never shrinks)
 };
 struct RealProps {
   bool ready = false;

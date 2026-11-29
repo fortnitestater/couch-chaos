@@ -110,6 +110,10 @@ struct Lit {
   void NoTex();
   // a real mirror image for polished floors (ReflectBegin / ReflectEnd fill it once a frame); every Begin turns it off
   int locReflOn = -1, locReflPx = -1;
+  // a crowd mesh (BuildCrowd) animates in the vertex shader, each fan on their own: call Crowd right before drawing it, CrowdOff right after
+  int locCrowd = -1, locCrowdW = -1, locCrowdT = -1;
+  void Crowd(float excite, float cheer, float waveAt, float wave);   // excite: bouncing 0..1, cheer: arms up + phone flashes 0..1, waveAt: the wave's angle, wave: 0..1
+  void CrowdOff();
   void ReflOn(Texture2D t, float w, float h);
   void ReflOff();
   void MirrorBegin(float y, float strength);
