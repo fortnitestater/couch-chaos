@@ -16,7 +16,7 @@ struct Tennis : Classic {
   // difficulty (anyone can change it with the button on their phone). EASY is the default and is built to be won; HARD is the old, tougher game.
   //   the bots: how often they return a ball that is in reach, how close their racket has to get, how fast they run, how often they hit long, how often they smash
   //   the people: how far away a swing still counts, how close for a "good" one; EASY also steers your shots to the empty side and keeps them in the court
-  int level = 0;
+  int level = 0, played = 0; std::string endMsg;   // endMsg: who won (for the phones at the end) · played: points so far (the level is fixed once the match is under way)
   static constexpr float AI_RET[3] = { 0.55f, 0.72f, 0.93f }, AI_REACH[3] = { 1.5f, 1.7f, 2.1f }, AI_RUN[3] = { 4.8f, 5.8f, 7.0f }, AI_ERR[3] = { 0.30f, 0.12f, 0.0f }, AI_SMASH[3] = { 0.0f, 0.15f, 0.3f };
   static constexpr float H_REACH[3] = { 7.0f, 5.4f, 4.6f }, H_GOOD[3] = { 4.5f, 3.2f, 2.4f };
   // the match: EASY = first to 3 points, NORMAL = first to 5 points (plain counting, no 15-30-40), HARD = the classic game (deuce) twice
@@ -119,7 +119,8 @@ struct Tennis : Classic {
     live = false; bounced = false; bounces = 0; trail.clear(); phase = "serve"; smashLive = false; fireLive = false; volleyLive = false; ResetCounters(); path.clear();
     NewTargets(); stamina[N()] = 1.f; for (auto& q : on) { Stam(q) = fminf(1.f, Stam(q) + 0.06f); q.yaw = q.team == 0 ? 0.f : PI; }
     if (!calledPlay) { calledPlay = true; Say(0, serveTeam ? "Blue to serve. Play!" : "Red to serve. Play!"); }
-    else if (frand(0, 1) < 0.3f) Say(0, "Quiet, please."); t = 7; tossT = -1; recv = -1; hitAt = -1; rally = 0;
+    else if (frand(0, 1) < 0.3f) Say(0, "Quiet, please."); tossT = -1; recv = -1; hitAt = -1; rally = 0;
+    { bool hum = server >= 0 && server < (int)on.size() && on[server].pid >= 0 && !P(on[server].pid).bot; t = played == 0 && hum ? 12.f : 7.f; }   // the match's first serve: 12 s to pick up the phone after the READY screen
     for (int i = 0; i < N(); i++) if (!P(i).bot) {
       bool srv = on[server].pid == i; bool playing = false; for (auto& p : on) playing |= p.pid == i;
       Layout(i, playing ? std::string("{\"name\":\"tennis\",\"serve\":") + (srv ? "true" : "false") + ",\"lv\":" + std::to_string(level) + "}"
@@ -320,7 +321,8 @@ struct Tennis : Classic {
   }
   float servePow = 0.7f, serveAim = 0;
   void Act(int p, const std::string& k, int n, float pw) override {
-    if (k == "tlevel") { level = (int)Clamp((float)n, 0, 2); static const char* NM[] = { "EASY", "NORMAL", "HARD" }; call = std::string("MODE: ") + NM[level]; callT = 1.6f; Sfx("tink"); SendTn(); return; }
+    if (k == "tlevel") { if (played > 0) { call = "LEVEL IS SET FOR THIS MATCH"; callT = 1.6f; SendTn(); return; }   // changing it mid-match would change the rules (points to win, games, the clock)
+      level = (int)Clamp((float)n, 0, 2); static const char* NM[] = { "EASY", "NORMAL", "HARD" }; call = std::string("MODE: ") + NM[level]; callT = 1.6f; Sfx("tink"); SendTn(); return; }
     if (k.rfind("swing", 0) != 0) return;
     float aim = NAN; int shot = 0; size_t c = k.find(':');
     if (c != std::string::npos) { float a = 0; char sh = 'd'; if (sscanf(k.c_str() + c + 1, "%f|%c", &a, &sh) >= 1) { aim = Clamp(a, -1, 1); shot = sh == 'l' ? 1 : sh == 'p' ? 2 : sh == 's' ? 3 : 0; } }
@@ -338,12 +340,13 @@ struct Tennis : Classic {
       const Pl* oq = Opp(T); char ad = 's'; std::string am = "They are set: SLICE stays safe, DRIVE pushes them";
       if (oq) { float nn = NetNess(*oq); if (nn > 0.5f) { ad = 'l'; am = "They are at the NET: LOB over them!"; } else if (nn < 0.28f) { ad = 'p'; am = "They are deep: a DROP shot makes them run!"; } if (Stam(*oq) < 0.4f && ad != 'l') { ad = 'd'; am = "They are TIRED: DRIVE it hard!"; } }
       const Vector3 &ta = tgt[1 - T].p, &tb = tgt[T].p;
-      char b[1100]; snprintf(b, sizeof b, "{\"t\":\"tn\",\"ph\":\"%s\",\"live\":%d,\"b\":[%.2f,%.2f,%.2f],\"k\":%.2f,\"z\":%d,\"r\":%d,\"sv\":%d,\"pl\":[%s],\"lv\":%d,\"sa\":%.2f,\"hv\":%.2f,\"os\":%.2f,\"tg\":[[%.2f,%.2f],[%.2f,%.2f]],\"fl\":%d,\"ad\":\"%c\",\"am\":%s,\"msg\":%s}", phase.c_str(), showBall ? 1 : 0, SX(bp.x), SD(bp.z), bp.y, Clamp((d - 1) / 9, 0, 1), d < Good() * ft ? 2 : d < Reach() * ft ? 1 : 0, rm ? 1 : 0, phase == "serve" && (int)i == server ? 1 : 0, pl.c_str(), level, Stam(me), Heat(me), os, SX(ta.x), SD(ta.z), SX(tb.x), SD(tb.z), fireLive ? 1 : 0, ad, kit::Q(am).c_str(), kit::Q(call).c_str());
+      char b[1100]; snprintf(b, sizeof b, "{\"t\":\"tn\",\"ph\":\"%s\",\"live\":%d,\"b\":[%.2f,%.2f,%.2f],\"k\":%.2f,\"z\":%d,\"r\":%d,\"sv\":%d,\"pl\":[%s],\"lv\":%d,\"sa\":%.2f,\"hv\":%.2f,\"os\":%.2f,\"tg\":[[%.2f,%.2f],[%.2f,%.2f]],\"fl\":%d,\"ad\":\"%c\",\"am\":%s,\"msg\":%s}", phase.c_str(), showBall ? 1 : 0, SX(bp.x), SD(bp.z), bp.y, Clamp((d - 1) / 9, 0, 1), d < Good() * ft ? 2 : d < Reach() * ft ? 1 : 0, rm ? 1 : 0, phase == "serve" && (int)i == server ? 1 : 0, pl.c_str(), level, Stam(me), Heat(me), os, SX(ta.x), SD(ta.z), SX(tb.x), SD(tb.z), fireLive ? 1 : 0, ad, kit::Q(am).c_str(), kit::Q(phase == "end" ? endMsg : call).c_str());
       Send(me.pid, b);
     }
   }
   void EndMatch(int team, const std::string& pre) {
-    phase = "end"; t = 4; live = false; conf.Spawn({ 0, 4, Side(team) * 6 }, 160, 5, 6); Sfx("win"); Banner(TeamName(team) + " WIN THE MATCH!", 2600, team ? "#4dabff" : "#ff6b6b");
+    phase = "end"; t = 4; live = false; call = ""; callT = 0; endMsg = TeamName(team) + " WINS THE MATCH!";   // the match banner says it all (no "wins the game" underneath it)
+    conf.Spawn({ 0, 4, Side(team) * 6 }, 160, 5, 6); Sfx("win"); Banner(TeamName(team) + " WINS THE MATCH!", 2600, team ? "#4dabff" : "#ff6b6b");
     WinShot(team); Say(0, "Game, set and match", pre + "Game, set and match.");
   }
   void Point(int team, const std::string& why) {
@@ -351,12 +354,13 @@ struct Tennis : Classic {
     sinceVar++; std::string pre = Prefix(why);
     bool big = level < 2 && (why.find("ACE") != std::string::npos || why.find("SMASH") != std::string::npos || why.find("FIREBALL") != std::string::npos || why.find("BULLSEYE") != std::string::npos || why.find("VOLLEY") != std::string::npos);   // an ace, a smash, a fireball or a bullseye count double
     fanCheer = big || rally >= 6 ? 1.f : 0.55f; if (rally >= 10) waveT = 5;   // a long rally gets a standing wave
-    pts[team] += big ? 2 : 1; ptTeam = team; phase = "point"; t = 2.6f; live = false; call = why + (big ? "  +2" : ""); callT = 2.2f; Sfx(why.find("ACE") != std::string::npos ? "cheer" : "applause");
+    played++; pts[team] += big ? 2 : 1; ptTeam = team; phase = "point"; t = 2.6f; live = false; call = why + (big ? "  +2" : ""); callT = 2.2f; Sfx(why.find("ACE") != std::string::npos ? "cheer" : "applause");
     for (auto& q : on) { float& hv = Heat(q); if (q.team == team) hv = fminf(1.f, hv + 0.2f); else hv *= 0.5f; }
+    if (g_dbg == 39) fprintf(stderr, "TENNIS point to team %d (%s) pts %d-%d games %d-%d rally %d level %d%c", team, why.c_str(), pts[0], pts[1], games[0], games[1], rally, level, 10);   // debug: log every point
     int a = pts[team], b = pts[1 - team];
     if (timeUp && a > b) { games[team] = std::max(games[team], games[1 - team] + 1); pts[0] = pts[1] = 0; EndMatch(team, pre); return; }   // overtime: the first to lead wins
     if (Quick() ? a >= PointsToWin() : (a >= 4 && a - b >= 2)) {
-      games[team]++; pts[0] = pts[1] = 0; call = (team ? TeamName(1) : TeamName(0)) + " WIN THE GAME!"; callT = 2.4f; Sfx("cheer");
+      games[team]++; pts[0] = pts[1] = 0; call = (team ? TeamName(1) : TeamName(0)) + " WINS THE GAME!"; callT = 2.4f; Sfx("cheer");
       serveTeam = 1 - serveTeam;
       if (games[team] >= GamesToWin()) { EndMatch(team, pre); return; }
       Say(0, "Game, " + TeamName(team), pre + "Game.");
@@ -460,7 +464,7 @@ struct Tennis : Classic {
           }
           if (bounces == 1 && (!onRecvSide || fabsf(bp.x) > w + 0.05f || fabsf(bp.z) > HL + 0.05f)) { live = false; Point(1 - lastHitTeam, "OUT!"); return; }
           if (bounces == 1 && !smashLive) { const Tgt& T = tgt[1 - lastHitTeam]; if (hypotf(bp.x - T.p.x, bp.z - T.p.z) < 0.95f) { live = false; fx.Burst(Vector3{ T.p.x, 0.3f, T.p.z }, 40, Hex(0xffd43b), 6, 0.9f, 0.15f, 3); Point(lastHitTeam, "BULLSEYE! 🎯"); return; } }   // the ball lands in the ring
-          if (bounces >= 2) { live = false; Point(lastHitTeam, smashLive ? (fireLive ? "FIREBALL!" : volleyLive ? "VOLLEY WINNER!" : "SMASH WINNER!") : rally <= 1 ? "ACE! 🎾" : "WINNER!"); return; }
+          if (bounces >= 2) { live = false; Point(lastHitTeam, smashLive ? (fireLive ? "FIREBALL!" : volleyLive ? "VOLLEY WINNER!" : "SMASH WINNER!") : rally == 0 ? "ACE! 🎾" : "WINNER!"); return; }
         }
       }
       trail.push_back(bp); if (trail.size() > 16) trail.erase(trail.begin());

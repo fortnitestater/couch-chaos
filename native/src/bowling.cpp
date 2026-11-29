@@ -34,12 +34,12 @@ struct PinB { float x = 0, z = 0, vx = 0, vz = 0, tilt = 0, w = 0, dx = 0, dz = 
 struct PinSet {
   PinB p[10]; int hits = 0; float bigHit = 0; bool thump = false;
   static void Home(int i, float& x, float& z) { int r = 0, k = i; while (k > r) { r++; k -= r; } x = -(k - r / 2.f) * 0.3048f; z = HEAD_Z + r * 0.264f; }   // world +x is the TV's LEFT, so this puts the 7-pin (i=6) on the left and the 10-pin on the right, exactly like the phone draws them
-  void Reset(int mask = 1023) { for (int i = 0; i < 10; i++) { PinB q; Home(i, q.x, q.z); q.st = ((mask >> i) & 1) ? 0 : 3; p[i] = q; } }
+  void Reset(int mask = 1023) { for (int i = 0; i < 10; i++) { PinB q; Home(i, q.x, q.z); q.st = ((mask >> i) & 1) ? 0 : 3; p[i] = q; } hits = 0; bigHit = 0; }
   bool Up(int i) const { const PinB& q = p[i]; return q.st == 0 && !q.inPit && q.tilt < 0.14f && fabsf(q.x) < 0.56f && q.z < PIT_Z - 0.03f; }
   int Mask() const { int m = 0; for (int i = 0; i < 10; i++) if (Up(i)) m |= 1 << i; return m; }
   int NotYetHit() const { int c = 0; for (auto& q : p) if (q.st == 0 && !q.inPit) c++; return c; }
   bool Moving() const {
-    for (auto& q : p) { if (q.st == 3) continue; if (q.st == 1) return true; if (q.inPit && q.pitT < 1.6f) return true; if (q.vx * q.vx + q.vz * q.vz > 0.004f) return true; if (q.wobT > 0.3f) return true; }
+    for (auto& q : p) { if (q.st == 3) continue; if (q.st == 1) return true; if (q.inPit && q.pitT < 1.6f) return true; if (q.vx * q.vx + q.vz * q.vz > 0.004f) return true; if (q.st == 0 && q.wobT > 0.3f) return true; }   // (a pin that wobbled and then went over is not 'wobbling' any more)
     return false;
   }
   // a standing pin is one circle; a pin that is going over (or lying) is a row of circles along its length
@@ -88,6 +88,7 @@ struct PinSet {
       if (q.st == 3) continue;
       if (q.inPit) {   // fallen off the back of the deck into the pit
         q.vy -= 9.8f * h; q.y += q.vy * h; q.x += q.vx * h; q.z += q.vz * h; q.pitT += h; q.tilt = fminf(1.5708f, q.tilt + 3 * h);
+        if (fabsf(q.x) > 0.72f) { q.x = copysignf(0.72f, q.x); q.vx *= -0.25f; }   // the pit has kickback walls too
         if (q.z > BACK_Z - 0.08f) { q.z = BACK_Z - 0.08f; q.vz *= -0.15f; } if (q.y < -0.35f) { q.y = -0.35f; q.vy = 0; q.vx *= 0.92f; q.vz *= 0.92f; }
         if (q.pitT > 2.4f) q.st = 3; continue;
       }
@@ -115,6 +116,7 @@ void RollStep(Ball& b, PinSet& ps, float dt, float steer) {
     } else if (!b.gut && b.z < PIT_Z - 0.3f && fabsf(b.x) > 0.5f) { b.gut = true; b.gutNew = true; }   // no bumpers: over the edge and into the gutter
     if (b.gut) { float sg = copysignf(1.f, b.x); b.vx = 0; b.x += (sg * 0.65f - b.x) * fminf(1.f, 14.f * h); b.y = fmaxf(BALL_R - 0.13f, b.y - 1.2f * h); }
     ps.BallHit(b); ps.Step(h);
+    { const float wall = 0.76f - BALL_R; if (fabsf(b.x) > wall) { float sg = copysignf(1.f, b.x); b.x = sg * wall; if (b.vx * sg > 0) b.vx *= -0.3f; } }   // the gutter's outer wall and the kickbacks: a ball never crosses into the next lane
     if (b.z > PIT_Z) { b.y = fmaxf(BALL_R - 0.35f, b.y - 2.5f * h); b.vz *= fmaxf(0.f, 1 - 5 * h); if (b.z > BACK_Z) { b.z = BACK_Z; b.vz = 0; } }
   }
 }
@@ -272,7 +274,14 @@ struct Bowling : Classic {
   }
   void LetGo() {
     Lane& L = Mine(); L.ball = Ball(); L.ball.bump = Bump(); L.ball.x = wx; L.ball.z = -0.1f; L.ball.vx = wslope * wvz; L.ball.vz = wvz; L.ball.on = true; L.ball.ax = AMAX * whk;
+    L.pins.hits = 0; L.pins.bigHit = 0;   // knocks left over from the last ball settling are not this ball's (no pin sound at release, the strike cheat waits for contact)
+    DbgPins("letgo");
     wlet = true; phase = "roll"; rollT = 0; Sfx("bowlRelease"); Sfx("bowlRollOn"); Shake(3); sendT = 0; SendBowl("roll");
+  }
+  void DbgPins(const char* tag) {   // debug (cc_dbg 36): where the game thinks every pin is
+    if (g_dbg != 36) return; Lane& L = Mine(); char buf[700]; int n = snprintf(buf, sizeof buf, "BOWL %s ball x=%.2f z=%.2f vx=%.2f pins:", tag, L.ball.x, L.ball.z, L.ball.vx);
+    for (int i = 0; i < 10 && n < 640; i++) { const PinB& q = L.pins.p[i]; if (q.st != 3) n += snprintf(buf + n, sizeof buf - n, " %d[st%d %.2f,%.2f%s]", i + 1, q.st, q.x, q.z, q.inPit ? " pit" : ""); }
+    fprintf(stderr, "%s%c", buf, 10);
   }
   void BotThrow() {
     float xn = Clamp(bxn, -0.6f, 0.6f), x = -xn * 0.42f, tgt = frand(0, 1) < 0.5f ? -0.075f : 0.075f;
@@ -291,12 +300,13 @@ struct Bowling : Classic {
     if (k.rfind("bowl:", 0) == 0) { if (sscanf(k.c_str() + 5, "%f|%f|%f", &a, &b, &c) == 3) Throw(a, b, c, Clamp(pw, 0.18f, 1.f)); return; }
     if (k.rfind("swing", 0) == 0) Release(Clamp(pw > 0 ? pw : 0.6f, 0.25f, 1.f));
   }
-  void StrikeShot(bool st) { cine::Shot s; s.kind = cine::STRIKE; s.at = { 0, 0.25f, 19.0f }; s.size = 0.55f; s.c = st ? Hex(0xffd43b) : Hex(0x51cf66); s.caption = !st ? "SPARE!" : streak[cur] == 1 ? "DOUBLE!" : streak[cur] >= 2 ? "TURKEY!" : "STRIKE!"; s.sub = P(cur).name; s.floorY = 0; s.face = { 0, 0, 1 }; s.elev = 0.2f; cine::Play(s); }
+  void StrikeShot(bool st) { cine::Shot s; s.kind = cine::STRIKE; s.at = { 0, 0.25f, 19.0f }; s.size = 0.55f; s.c = st ? Hex(0xffd43b) : Hex(0x51cf66); s.caption = !st ? "SPARE!" : streak[cur] == 1 ? "DOUBLE!" : streak[cur] >= 2 ? "TURKEY!" : "STRIKE!"; s.sub = P(cur).name; s.floorY = 0; s.face = { 0, 0, -1 }; s.yaw = -1.0f; s.elev = 0.2f; cine::Play(s); }
   void DebugShot(int k) override {   // debug: a ball straight into the pocket
     if (k != cine::STRIKE) return;
     Lane& L = Mine(); phase = "roll"; roll = 0; shot = false; crash = false; rollT = 0.7f; windT = 2; wx = 0; wlet = true; startMask = 1023; firstDown = 0; L.pins.Reset(); L.ball = Ball(); L.ball.x = 0.07f; L.ball.z = 15.5f; L.ball.vz = 9; L.ball.on = true;
   }
   void Score() {
+    DbgPins("score");
     Lane& L = Mine(); ts = 1; int endMask = L.pins.Mask(), newly = 0; for (int i = 0; i < 10; i++) if (((startMask >> i) & 1) && !((endMask >> i) & 1)) newly++;
     int before = roll == 0 ? 0 : firstDown, down = before + newly, gain = newly; again = false; res = "";
     if (roll == 0 && down == 10) {   // strikes in a row pay more: a DOUBLE (+10), then a TURKEY (+15)
@@ -306,7 +316,7 @@ struct Bowling : Classic {
     }
     else if (roll == 1 && down == 10) { streak[cur] = 0; res = "SPARE!"; gain = 15 - before; Pop("SPARE  +" + I(gain), Hex(0x51cf66)); Sfx("applause"); fx.Burst({ 0, 1, 19 }, 60, Hex(0x51cf66), 5, 1, 0.05f, 3); }
     else {   streak[cur] = 0; res = newly == 0 ? "MISS" : I(newly) + (newly == 1 ? " PIN" : " PINS"); Pop(down == 0 && roll == 0 ? "OOPS… 0" : I(newly) + " PIN" + (newly == 1 ? "" : "S"), WHITE); if (roll == 0) { again = true; firstDown = down; } if (newly == 0) Sfx("ooh"); }
-    if (g_dbg == 36) fprintf(stderr, "BOWL ball=%d newly=%d down=%d%c", roll, newly, down, 10);   // debug: print every result
+    if (g_dbg == 36) fprintf(stderr, "BOWL ball=%d newly=%d down=%d ballAt x=%.2f y=%.2f z=%.2f gut=%d t=%.1f%c", roll, newly, down, L.ball.x, L.ball.y, L.ball.z, (int)L.ball.gut, rollT, 10);   // debug: print every result
     pts[cur] += gain; if (again) roll = 1;
     Sfx("bowlRollOff"); Sfx("bowlGutterOff"); Sfx("bowlReturn");   // the rumble stops and the ball comes back up the return
     phase = "show"; showT = 0; sweepU = -1; swPlayed = false; reactKind = (roll == 0 && down == 10) ? 1 : (roll == 1 && down == 10) ? 2 : newly == 0 ? 3 : 4; reactDur = reactKind == 1 ? 2.2f : reactKind == 2 ? 1.8f : reactKind == 3 ? 1.7f : 1.1f; reactCut = false;
@@ -319,6 +329,7 @@ struct Bowling : Classic {
     if (phase != "intro" && fadeA > 0) fadeA = fmaxf(0.f, fadeA - dt * fadeSpd);
     if (hideHud && phase != "intro" && fadeA < 0.3f) hideHud = false;
     UpdateWorld(dt);
+    cine::room = phase == "roll" || phase == "show" ? Vector4{ -0.8f, 0.8f, 8.f, 18.9f } : Vector4{ 0, 0, 0, 0 };   // the strike shot stays on the lane, in front of the pinsetter
     if (phase == "intro") { UpdateIntro(dt); return; }
     if (phase == "end") { wait -= dt; if (wait <= 0 && !fin) { fin = true; FinishOrder(Sorted([&](int i) { return pts[i] * 10.f + strikes[i]; }), [&](int i) { return I(pts[i]) + " pts" + (strikes[i] ? " · " + I(strikes[i]) + " strikes" : ""); }); } return; }
     Lane& L = Mine();
@@ -337,7 +348,7 @@ struct Bowling : Classic {
       if (b.bumped) { b.bumped = false; Sfx("bowlBumper"); }   // a thump off the padded rail
       if (b.gutNew) { b.gutNew = false; Sfx("bowlGutterOn"); }   // over the edge, into the gutter
       if (L.pins.hits > 0) { Sfx("bowlRollOff"); if (cheatStrike && cur == cheatPid) { cheatStrike = false; for (int i = 0; i < 10; i++) { PinB& q = L.pins.p[i]; if (q.st == 0) { float a = frand(0, 6.28f); L.pins.Nudge(q, cosf(a) * 2.4f, sinf(a) * 2.4f + 1.5f, 0.11f); } } L.pins.bigHit = fmaxf(L.pins.bigHit, 2.f); } if (!crash && L.pins.bigHit > 1.2f) { crash = true; Sfx("bowlCrash"); Shake(6); } else Sfx("bowlPin"); if (L.pins.hits > 1 && frand(0, 1) < 0.5f) fx.Burst({ LaneX(0) + frand(-0.3f, 0.3f), 0.3f, 18.8f }, 3, WHITE, 2, 0.4f, 0.03f, 3); L.pins.hits = 0; L.pins.bigHit = 0; }
-      if (!shot && crash && L.pins.NotYetHit() == 0) { shot = true; StrikeShot(roll == 0); }
+      if (!shot && crash && L.pins.NotYetHit() == 0) { shot = true; StrikeShot(roll == 0); if (g_dbg == 36) fprintf(stderr, "BOWL cine %s%c", roll == 0 ? "STRIKE" : "SPARE", 10); }
       sendT -= dt; if (sendT <= 0) { sendT = 0.07f; SendBowl("roll"); }
       bool near = b.z > 16.5f && b.z < 19.5f && roll == 0; ts += ((near ? 0.4f : 1.f) - ts) * fminf(1.f, dt * 8);
       if ((b.z > PIT_Z + 0.4f && !L.pins.Moving()) || rollT > 9) Score();
@@ -874,9 +885,9 @@ struct Bowling : Classic {
   // the bowler turns round to the camera and reacts: a fist pump and a jump for a strike, a wave for a spare, a faint for nothing at all, a shrug for a few pins
   void DrawReaction(int who, float x, float rs) {
     heroDraw = true; Color sh = P(who).color; unsigned h = PersonHash(sh); float y = 0;
-    if (reactKind == 3) { personY = 0; Person(x, -0.9f, PI, "Death", Clamp(rs / 1.3f, 0.f, 0.93f), h, sh, nullptr, 0, 0, false, BLANK, nullptr, WHITE, true); }
-    else {
+    {
       const char* c2 = "Interact"; float t2 = Clamp(rs / reactDur, 0.f, 1.f);
+      if (reactKind == 3) { c2 = "HitRecieve"; t2 = Clamp(rs / 1.1f, 0.f, 1.f); }   // nothing at all: a recoil, "oh no!" (not dropping dead on the approach)
       if (reactKind == 1) { c2 = "Punch_Right"; t2 = fmodf(rs * 0.8f, 1.f); y = 0.18f * fabsf(sinf(rs * 8.f)); }
       else if (reactKind == 2) { c2 = "Wave"; t2 = fmodf(rs * 0.7f, 1.f); y = 0.05f * fabsf(sinf(rs * 7.f)); }
       personY = y; Person(x, -0.9f, PI, "Idle_Neutral", time, h, sh, c2, t2, 1.f, true);
