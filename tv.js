@@ -408,7 +408,7 @@
     $('#resKicker').textContent = S.party ? `🎉 PARTY GAME ${S.party.i + 1} OF ${S.party.list.length}` : 'RESULTS';
     $('#resTitle').textContent = `${S.def.emoji} ${S.def.name}`;
     renderPodium(results.slice(0, 3).map((r, i) => ({ p: r.p, sub: r.stat, pl: place[i] })));
-    S.res = { k: $('#resKicker').textContent, title: `${S.def.emoji} ${S.def.name}`, pod: results.slice(0, 3).map(r => ({ n: r.p.name, av: r.p.avatar || '', c: r.p.color, sub: r.stat || '' })), list: results.slice(3).map(r => ({ n: r.p.name, av: r.p.avatar || '', c: r.p.color, st: r.stat || '' })) };
+    S.res = { k: $('#resKicker').textContent, title: `${S.def.emoji} ${S.def.name}`, pod: results.slice(0, 3).map((r, i) => ({ n: r.p.name, av: r.p.avatar || '', c: r.p.color, sub: r.stat || '', pl: place[i] })), list: results.slice(3).map(r => ({ n: r.p.name, av: r.p.avatar || '', c: r.p.color, st: r.stat || '' })) };
     $('#resList').innerHTML = results.slice(3).map((r, i) => `<li style="--c:${r.p.color}"><span class="pl">#${place[i + 3] + 1}</span><span>${r.p.avatar || ''} ${esc(r.p.name)}</span><span class="st">${esc(r.stat || '')}</span><span class="aw"></span></li>`).join('');
     const nxt = S.party && S.party.list[S.party.i + 1];
     const v = vip(); $('#resFoot').textContent = nxt ? `Next up: ${nxt.emoji} ${nxt.name}…` : S.party ? 'And the party champion is…' : v ? `🔁 Play again? ${v.name} chooses on the phone · or back to the menu in a moment` : 'Back to the menu in a moment';

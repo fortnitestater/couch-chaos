@@ -422,21 +422,22 @@ void DrawResults(float a, float dt) {
   const float px[3] = { 0, -2.6f, 2.6f }, ph[3] = { 2.4f, 1.7f, 1.15f };
   const unsigned pc[3] = { 0xffd43b, 0xced4da, 0xe8a87c };
   Vector3 heads[3]; bool have[3] = { false, false, false }; float podH[3] = { 0, 0, 0 };
+  int plc[3] = { 0, 1, 2 }; for (int i = 0; i < 3 && i < (int)pod.size(); i++) plc[i] = (int)Clamp(pod[i]["pl"].num((float)i), 0.f, (float)i);   // a tie shares the block ("Tied for #1" on the phone = a gold #1 here)
   if (g_aoOn) lit.MirrorBegin(0.0f, 0.3f);   // the polished stage reflects the podiums and the winners (drawn first, faded, under the real ones)
-  for (int i = 0; g_aoOn && i < 3 && i < (int)pod.size(); i++) { float h = ph[i] * Clamp(podS[i].x, 0, 1.3f); if (h < 0.05f) continue;
-    lit.Draw(prim.rbox, TRS({ px[i], h / 2, 0 }, { 0, 0, 0 }, { 2.3f, h, 2.3f }), Hex(0x4c3a9e)); lit.Draw(prim.rbox, TRS({ px[i], h - 0.08f, 0 }, { 0, 0, 0 }, { 2.36f, 0.18f, 2.36f }), Hex(pc[i]));
-    if (podS[i].x > 0.5f) DrawToon({ px[i], h, 0 }, sinf(T + i) * 0.3f, C(pod[i]["c"]), T, i == 0 ? fabsf(sinf(T * 4.5f)) * 0.6f : fabsf(sinf(T * 3.2f + i)) * 0.25f, i == 0 ? 1 : 0.4f, 1.15f); }
+  for (int i = 0; g_aoOn && i < 3 && i < (int)pod.size(); i++) { int q = plc[i]; float h = ph[q] * Clamp(podS[i].x, 0, 1.3f); if (h < 0.05f) continue;
+    lit.Draw(prim.rbox, TRS({ px[i], h / 2, 0 }, { 0, 0, 0 }, { 2.3f, h, 2.3f }), Hex(0x4c3a9e)); lit.Draw(prim.rbox, TRS({ px[i], h - 0.08f, 0 }, { 0, 0, 0 }, { 2.36f, 0.18f, 2.36f }), Hex(pc[q]));
+    if (podS[i].x > 0.5f) DrawToon({ px[i], h, 0 }, sinf(T + i) * 0.3f, C(pod[i]["c"]), T, q == 0 ? fabsf(sinf(T * 4.5f)) * 0.6f : fabsf(sinf(T * 3.2f + i)) * 0.25f, q == 0 ? 1 : 0.4f, 1.15f); }
   if (g_aoOn) lit.MirrorEnd();
   for (int i = 0; i < 3 && i < (int)pod.size(); i++) {
     float delay = (2 - i) * 0.35f; podS[i].To(t > delay ? 1 : 0, dt, 90, 12);
-    float h = ph[i] * Clamp(podS[i].x, 0, 1.3f);
+    int q = plc[i]; float h = ph[q] * Clamp(podS[i].x, 0, 1.3f);
     lit.Rough(0.25f); lit.Draw(prim.rbox, TRS({ px[i], h / 2, 0 }, { 0, 0, 0 }, { 2.3f, h, 2.3f }), Hex(0x4c3a9e)); lit.Rough(0.5f);
-    lit.Draw(prim.rbox, TRS({ px[i], h - 0.08f, 0 }, { 0, 0, 0 }, { 2.36f, 0.18f, 2.36f }), Hex(pc[i]));
-    lit.Draw(prim.rbox, TRS({ px[i], h * 0.22f, 1.14f }, { 0, 0, 0 }, { 0.8f, 0.38f * fminf(1, h), 0.06f }), Hex(pc[i]));
+    lit.Draw(prim.rbox, TRS({ px[i], h - 0.08f, 0 }, { 0, 0, 0 }, { 2.36f, 0.18f, 2.36f }), Hex(pc[q]));
+    lit.Draw(prim.rbox, TRS({ px[i], h * 0.22f, 1.14f }, { 0, 0, 0 }, { 0.8f, 0.38f * fminf(1, h), 0.06f }), Hex(pc[q]));
     podH[i] = h;
     Color c = C(pod[i]["c"]);
-    float hop = i == 0 ? fabsf(sinf(T * 4.5f)) * 0.6f : fabsf(sinf(T * 3.2f + i)) * 0.25f;
-    if (podS[i].x > 0.5f) DrawToon({ px[i], h, 0 }, sinf(T + i) * 0.3f, c, T, hop, i == 0 ? 1 : 0.4f, 1.15f);
+    float hop = q == 0 ? fabsf(sinf(T * 4.5f)) * 0.6f : fabsf(sinf(T * 3.2f + i)) * 0.25f;
+    if (podS[i].x > 0.5f) DrawToon({ px[i], h, 0 }, sinf(T + i) * 0.3f, c, T, hop, q == 0 ? 1 : 0.4f, 1.15f);
     heads[i] = { px[i], h + 2.3f, 0 }; have[i] = podS[i].x > 0.5f;
     if (i == 0 && t > 1.0f && fmodf(T, 1.4f) < dt) conf.Spawn({ 0, 6, 0 }, 60, 3, 4);
   }
@@ -445,7 +446,7 @@ void DrawResults(float a, float dt) {
     const unsigned bcol[3] = { 0xffe08a, 0xb4c6ff, 0xffc29a };
     for (int i = 0; i < 3 && i < (int)pod.size(); i++) if (podS[i].x > 0.3f) {
       float x = (i == 0 ? 0 : i == 1 ? -1.3f : 1.3f), w = 0.85f + 0.06f * sinf(T * 2 + i);
-      for (int l = 0; l < 2; l++) DrawCylinderEx({ x, 5.75f, 1.5f }, { px[i], podH[i] + 0.05f, 0 }, 0.16f + l * 0.08f, (0.8f + l * 0.45f) * w, 28, Hex(bcol[i], (unsigned char)(i == 0 ? 9 : 8)));
+      for (int l = 0; l < 2; l++) DrawCylinderEx({ x, 5.75f, 1.5f }, { px[i], podH[i] + 0.05f, 0 }, 0.16f + l * 0.08f, (0.8f + l * 0.45f) * w, 28, Hex(bcol[plc[i]], (unsigned char)(plc[i] == 0 ? 9 : 8)));
     }
     EndBlendMode(); rlDrawRenderBatchActive(); rlEnableDepthMask(); }
   EndMode3D();
@@ -459,7 +460,7 @@ void DrawResults(float a, float dt) {
     Text(s.x, s.y + 3 + (sb.empty() ? 23 : 22), 28, A(INK, a), nm, 0, TS_DISPLAY);
     if (!sb.empty()) Text(s.x, s.y + 3 + 50, 20, A(Hex(0xffe8a3), a), sb, 0, TS_PLAIN | TS_HEAVY);
     Vector2 b = GetWorldToScreen({ px[i], podH[i] * 0.22f, 1.2f }, cam);
-    Text(b.x, b.y, 30, A(Hex(0x2b1d5c), a), std::to_string(i + 1), 0, TS_DISPLAY | TS_PLAIN);
+    Text(b.x, b.y, 30, A(Hex(0x2b1d5c), a), std::to_string(plc[i] + 1), 0, TS_DISPLAY | TS_PLAIN);
   }
   float k = EaseOut(t * 2);
   Text(800, 48 - (1 - k) * 40, 20, A(Hex(0xffd43b), a * k), R["k"].str(), 0, TS_PLAIN | TS_HEAVY);

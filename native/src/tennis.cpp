@@ -396,7 +396,7 @@ struct Tennis : Classic {
     }
     if (phase == "end") { if (t <= 0 && !fin) { fin = true; Sfx("crowdOff"); std::vector<int> o; int w = games[0] > games[1] ? 0 : 1; for (int i : teamQ[w]) o.push_back(i); for (int i : teamQ[1 - w]) o.push_back(i);
         std::stable_sort(o.begin(), o.begin() + teamQ[w].size(), [&](int a, int b) { return hits[a] > hits[b]; });
-        FinishOrder(o, [&](int i) { int tm = i % 2; return std::string(tm == w ? "won " : "lost ") + I(games[tm]) + "-" + I(games[1 - tm]) + " · " + I(hits[i]) + " hits"; }); } return; }
+        FinishOrder(o, [&](int i) { int tm = i % 2; return std::string(tm == w ? "won " : "lost ") + I(games[tm]) + "-" + I(games[1 - tm]) + (teamQ[tm].size() > 1 ? std::string() : " · " + I(hits[i]) + (hits[i] == 1 ? " hit" : " hits")); }); } return; }   // teammates share one result, so they share the place (the TV ties equal results)
     if (phase == "point" || phase == "var") for (auto& q : on) Stam(q) = fminf(1.f, Stam(q) + dt * 0.025f);   // a breather between points
     if (phase == "var") {   // Hawk-Eye: the line judge's call, the replay, the verdict
       var.t += dt;

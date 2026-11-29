@@ -949,7 +949,7 @@
       if (st) { const av = $('#tnAdv'); if (av) { const t = st.ph === 'rally' || st.ph === 'serve' ? (st.am || '') : ''; if (av.textContent !== t) av.textContent = t; }
         stage.querySelectorAll('.tnShots button').forEach(b => b.classList.toggle('rec', !!st.ad && b.dataset.s === st.ad && (st.ph === 'rally' || st.ph === 'serve'))); }
       const sc = $('#tnScore'); if (sc) { const t = !st ? '' : st.ph === 'serve' ? (st.sv ? 'You serve' : 'Return') : st.ph === 'rally' ? (st.r ? 'Your shot' : 'Their ball') : st.ph === 'var' ? 'Review' : ''; if (sc.textContent !== t) sc.textContent = t; }
-      const pe = $('#tnPrompt'); if (pe && pe.textContent !== prompt) { pe.textContent = prompt; pe.classList.toggle('bwBig', !!prompt && (st && (st.ph === 'point' || st.ph === 'end' || st.z === 2))); }
+      const pe = $('#tnPrompt'); if (pe && pe.textContent !== prompt) { pe.textContent = prompt; pe.classList.toggle('bwBig', !!prompt && (st && (st.ph === 'point' || st.ph === 'end' || st.z === 2))); pe.classList.toggle('bwLong', prompt.length > 16); }
       const he = $('#tnHint'); if (he && he.textContent !== hint) he.textContent = hint;
       TN.raf = requestAnimationFrame(draw);
     };

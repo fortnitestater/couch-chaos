@@ -477,7 +477,8 @@ body.landing { overflow: auto; touch-action: auto; user-select: auto; -webkit-us
 .bowlPad:not(.mine) .bwWrap { opacity: .92; }
 .bwWrap canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
 .bwPrompt { position: absolute; left: 0; right: 0; top: 44%; text-align: center; font: 800 21px/1.1 Fredoka, system-ui, sans-serif; color: #fff; text-shadow: 0 3px 0 rgba(0, 0, 0, .55); pointer-events: none; letter-spacing: .06em; }
-.bwPrompt.bwBig { font-size: 46px; top: 34%; color: #ffd43b; animation: rpop .5s ease-out; background: none; box-shadow: none; padding: 0; }
+.bwPrompt.bwBig { font-size: 46px; top: 34%; color: #ffd43b; animation: rpop .5s ease-out; background: none; box-shadow: none; padding: 0 14px; overflow-wrap: anywhere; }
+.bwPrompt.bwBig.bwLong { font-size: 34px; letter-spacing: .03em; }   /* long calls ("BLUE TEAM WINS THE MATCH!") stay on the screen */
 .bwBot { display: flex; flex-direction: column; gap: 6px; flex: none; }
 .bwPow { position: relative; height: 26px; border-radius: 13px; background: rgba(255, 255, 255, .12); overflow: hidden; }
 .bwPow.off { display: none; }
