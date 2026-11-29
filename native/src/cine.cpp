@@ -145,7 +145,8 @@ void DrawU(const Mesh& m, Matrix t, Color c) { um.maps[MATERIAL_MAP_DIFFUSE].col
 
 bool Busy() { return S.on; }
 bool Hero(Color c) { return S.on && S.s.hero && S.s.c.r == c.r && S.s.c.g == c.g && S.s.c.b == c.b; }
-void Reset() { S = State{}; fx.clear(); g_hudA = 1; }
+Vector4 room{ 0, 0, 0, 0 };
+void Reset() { S = State{}; fx.clear(); g_hudA = 1; room = { 0, 0, 0, 0 }; }
 void End() { if (S.on && S.t < S.p.dur - S.p.tOut) S.p.dur = S.t + S.p.tOut; }
 
 void Play(const Shot& s) {
@@ -261,6 +262,7 @@ Camera3D Apply(Camera3D c) {
   c.position = Vector3Add(tgt, { sinf(yaw) * cosf(pitch) * L, sinf(pitch) * L, cosf(yaw) * cosf(pitch) * L });
   if (S.s.floorY > -1e8f) c.position.y = fmaxf(c.position.y, S.s.floorY + 0.22f);   // never under the floor
   if (S.s.maxR > 0) { float r = hypotf(c.position.x, c.position.z); if (r > S.s.maxR) { c.position.x *= S.s.maxR / r; c.position.z *= S.s.maxR / r; } }   // never through the cage wall
+  if (room.y > room.x) { c.position.x = Clamp(c.position.x, room.x, room.y); c.position.z = Clamp(c.position.z, room.z, room.w); }   // never through a wall of the room
   c.target = tgt;
   // handheld impact shake that settles, and a dutch tilt
   float sh = shakeA * w * L * 0.02f;

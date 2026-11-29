@@ -394,18 +394,22 @@
     S.state = 'results';
     if (SFX.host) SFX.host(results.length > 1 && results[0] && results[1] && results[0].stat && results[0].stat === results[1].stat && /\d/.test(results[0].stat) ? 'tie' : 'and the winner is', { force: true });
     const awards = [3, 2, 1];
+    // a tie is a tie: the same score (or the same team result) shares the place and the trophies, the next one skips a place (1, 1, 3).
+    // Being knocked out one by one ("buried", "out") is an order, not a tie.
+    const place = []; results.forEach((r, i) => { const tie = i > 0 && r.stat && r.stat === results[i - 1].stat && (/\d/.test(r.stat) || !/buried|out|elim|\bko\b|knock|fell|crash|caught/i.test(r.stat)); place[i] = tie ? place[i - 1] : i; });
+    const tied = i => place.some((q, j) => j !== i && q === place[i]);
     results.forEach((r, i) => {
-      const aw = !r.p.bot && i < 3 && results.length > 1 ? awards[i] : 0; r.aw = aw;
+      const pl = place[i], aw = !r.p.bot && pl < 3 && results.length > 1 ? awards[pl] : 0; r.aw = aw;
       r.p.trophies = (r.p.trophies || 0) + aw;
       if (S.party && !r.p.bot) S.party.pts.set(r.p, (S.party.pts.get(r.p) || 0) + aw);
-      if (!r.p.bot) send(r.p, { t: 'layout', layout: { name: 'msg', emoji: ['🏆', '🥈', '🥉'][i] || '🫠', text: `You finished #${i + 1}!`, sub: aw ? `+${aw} ${aw === 1 ? 'trophy' : 'trophies'}` : results.length < 2 ? 'Play with others to win trophies' : i === 0 ? 'Winner!' : 'Next time!',
+      if (!r.p.bot) send(r.p, { t: 'layout', layout: { name: 'msg', emoji: ['🏆', '🥈', '🥉'][pl] || '🫠', text: tied(i) ? `Tied for #${pl + 1}!` : `You finished #${pl + 1}!`, sub: aw ? `+${aw} ${aw === 1 ? 'trophy' : 'trophies'}` : results.length < 2 ? 'Play with others to win trophies' : pl === 0 ? 'Winner!' : 'Next time!',
         btns: !S.party && r.p === vip() ? [{ id: 'again', label: '🔁 Play again', main: true }, { id: 'menu', label: '🏠 Menu' }] : null } });
     });
     $('#resKicker').textContent = S.party ? `🎉 PARTY GAME ${S.party.i + 1} OF ${S.party.list.length}` : 'RESULTS';
     $('#resTitle').textContent = `${S.def.emoji} ${S.def.name}`;
-    renderPodium(results.slice(0, 3).map(r => ({ p: r.p, sub: r.stat })));
+    renderPodium(results.slice(0, 3).map((r, i) => ({ p: r.p, sub: r.stat, pl: place[i] })));
     S.res = { k: $('#resKicker').textContent, title: `${S.def.emoji} ${S.def.name}`, pod: results.slice(0, 3).map(r => ({ n: r.p.name, av: r.p.avatar || '', c: r.p.color, sub: r.stat || '' })), list: results.slice(3).map(r => ({ n: r.p.name, av: r.p.avatar || '', c: r.p.color, st: r.stat || '' })) };
-    $('#resList').innerHTML = results.slice(3).map((r, i) => `<li style="--c:${r.p.color}"><span class="pl">#${i + 4}</span><span>${r.p.avatar || ''} ${esc(r.p.name)}</span><span class="st">${esc(r.stat || '')}</span><span class="aw"></span></li>`).join('');
+    $('#resList').innerHTML = results.slice(3).map((r, i) => `<li style="--c:${r.p.color}"><span class="pl">#${place[i + 3] + 1}</span><span>${r.p.avatar || ''} ${esc(r.p.name)}</span><span class="st">${esc(r.stat || '')}</span><span class="aw"></span></li>`).join('');
     const nxt = S.party && S.party.list[S.party.i + 1];
     const v = vip(); $('#resFoot').textContent = nxt ? `Next up: ${nxt.emoji} ${nxt.name}…` : S.party ? 'And the party champion is…' : v ? `🔁 Play again? ${v.name} chooses on the phone · or back to the menu in a moment` : 'Back to the menu in a moment';
     if (S.res) S.res.foot = $('#resFoot').textContent;
@@ -414,7 +418,7 @@
   }
   function renderPodium(top) {
     const order = [1, 0, 2].filter(i => top[i]);
-    $('#podium').innerHTML = order.map(i => `<div class="pod p${i + 1}" style="--c:${top[i].p.color};animation-delay:${(2 - i) * 0.25}s"><div class="pav">${top[i].p.avatar || '🙂'}</div><div class="pname">${esc(top[i].p.name)}</div><div class="muted">${esc(top[i].sub || '')}</div><div class="block">${i + 1}</div></div>`).join('');
+    $('#podium').innerHTML = order.map(i => `<div class="pod p${i + 1}" style="--c:${top[i].p.color};animation-delay:${(2 - i) * 0.25}s"><div class="pav">${top[i].p.avatar || '🙂'}</div><div class="pname">${esc(top[i].p.name)}</div><div class="muted">${esc(top[i].sub || '')}</div><div class="block">${(top[i].pl != null ? top[i].pl : i) + 1}</div></div>`).join('');
   }
   function afterResults() {
     clearTimeout(timer);

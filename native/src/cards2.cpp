@@ -302,10 +302,10 @@ struct Aval : GameNight {
     Text(800, 210, 20, WHITE, std::to_string(deck.size()) + " CARDS  ·  DANGER " + std::to_string((int)(d * 100)) + "%", 0, TS_HEAVY | TS_SHADOW);
     LogBar();
     if (pa.by >= 0) {
-      RRect(560, 210, 480, 110, 24, Hex(0x14204a, 230), Hex(0x0a1230, 230), Hex(0xffffff, 200), 3, true, true);
-      Text(800, 248, 40, pa.blockedBy >= 0 ? Hex(0x868e96) : Hex(0xffd43b), std::string(AVI[pa.card]) + " " + (pa.pair ? "PAIR → STEAL" : AVN[pa.card]), 0, TS_DISPLAY | TS_SHADOW);
+      RRect(560, 246, 480, 110, 24, Hex(0x14204a, 230), Hex(0x0a1230, 230), Hex(0xffffff, 200), 3, true, true);
+      Text(800, 284, 40, pa.blockedBy >= 0 ? Hex(0x868e96) : Hex(0xffd43b), std::string(AVI[pa.card]) + " " + (pa.pair ? "PAIR → STEAL" : AVN[pa.card]), 0, TS_DISPLAY | TS_SHADOW);
       char b[48]; snprintf(b, sizeof b, "block it? %.1fs", fmaxf(0, pa.t));
-      Text(800, 292, 22, pa.blockedBy >= 0 ? Hex(0xf783ac) : WHITE, pa.blockedBy >= 0 ? "✋ BLOCKED by " + P(pa.blockedBy).name + "!" : std::string(b), 0, TS_HEAVY | TS_PLAIN);
+      Text(800, 328, 22, pa.blockedBy >= 0 ? Hex(0xf783ac) : WHITE, pa.blockedBy >= 0 ? "✋ BLOCKED by " + P(pa.blockedBy).name + "!" : std::string(b), 0, TS_HEAVY | TS_PLAIN);
     }
     Hint("Play action cards, then DRAW · drew 💥? a 🛡️ SHOVEL saves you · last one standing wins", Hex(0xffc9c9));
   }

@@ -1457,12 +1457,14 @@
     if ($('#owBox')) return; const d = document.createElement('div'); d.id = 'owBox'; d.className = 'owBox';
     d.innerHTML = '<div class="owCard"><b>👑</b><input id="owIn" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="code"><div class="owRow"><button id="owNo">Cancel</button><button id="owGo">Go</button></div></div>';
     document.body.appendChild(d); const inp = $('#owIn'); inp.focus();
-    const close = () => d.remove(), go = () => { const v = inp.value.trim(); close(); if (v) { OW.pending = v; sendMsg({ t: 'owner', code: v }); } };
+    const close = () => d.remove(), go = () => { const v = inp.value.trim(); close(); if (v) { OW.pending = v; sendMsg({ t: 'owner', code: v }); toast('👑 Checking…', 12000);
+      clearTimeout(OW.wait); OW.wait = setTimeout(() => { if (OW.pending) { OW.pending = ''; toast("The TV didn't answer. Try again", 3500); } }, 12000); } };
     $('#owNo').onclick = close; $('#owGo').onclick = go; inp.addEventListener('keydown', e => { if (e.key === 'Enter') go(); });
   }
   function ownerShow(on) {
     OW.ok = on; let b = $('#owCrown'); if (!on) { if (b) b.remove(); const p = $('#owPanel'); if (p) p.remove(); return; }
-    if (b) return; b = document.createElement('button'); b.id = 'owCrown'; b.className = 'owCrown'; b.textContent = '👑'; b.onclick = ownerPanel; document.body.appendChild(b);
+    if (b) return; b = document.createElement('button'); b.id = 'owCrown'; b.className = 'owCrown'; b.textContent = '👑'; b.setAttribute('aria-label', 'Owner cheats'); b.onclick = ownerPanel;
+    const nm = $('#meName'); if (nm && nm.parentNode) nm.after(b); else document.body.appendChild(b);   // in the top bar, next to your name: never over a game's buttons
   }
   function ownerPanel() {
     const old = $('#owPanel'); if (old) { old.remove(); return; }
@@ -1474,7 +1476,10 @@
     $('#owX').onclick = () => p.remove();
     p.querySelectorAll('.owGrid button').forEach(b => b.onclick = () => { const c = all[+b.dataset.i]; sendMsg({ t: 'cheat', c: c[0], a: c[2] }); navigator.vibrate?.(15); b.classList.add('done'); setTimeout(() => b.classList.remove('done'), 500); });
   }
-  $('#meName').addEventListener('pointerdown', () => { const n = Date.now(); if (n - OW.t0 > 3500) OW.taps = 0; if (!OW.taps) OW.t0 = n; if (++OW.taps >= 7) { OW.taps = 0; OW.ok ? ownerPanel() : ownerPrompt(); } });
+  // your avatar or your name, 7 quick taps (a little buzz from the 4th, so you know it counts)
+  const ownerTap = () => { const n = Date.now(); if (n - OW.t0 > 4000) OW.taps = 0; if (!OW.taps) OW.t0 = n; OW.taps++; if (OW.taps >= 4 && OW.taps < 7) navigator.vibrate?.(8);
+    if (OW.taps >= 7) { OW.taps = 0; navigator.vibrate?.([12, 40, 12]); OW.ok ? ownerPanel() : ownerPrompt(); } };
+  for (const id of ['#meName', '#meDot']) $(id).addEventListener('pointerdown', ownerTap);
 
   // ---------- connection ----------
   let lastSeen = 0, tries = 0, joinTries = 0, gotPing = false;
@@ -1487,7 +1492,7 @@
     if (!m || typeof m !== 'object') return;
     lastSeen = Date.now();
     if (m.t === 'ping') { gotPing = true; try { conn && conn.send({ t: 'pong', ts: m.ts }); } catch (e) {} return; }
-    if (m.t === 'owner') { if (m.ok) { if (OW.pending) { try { localStorage.setItem('cc_owner', OW.pending); } catch (e) {} OW.pending = ''; } ownerShow(true); } else { if (OW.pending) toast(m.wait ? 'Wait ' + m.wait + ' s' : 'Nope'); else { try { localStorage.removeItem('cc_owner'); } catch (e) {} } OW.pending = ''; ownerShow(false); } return; }
+    if (m.t === 'owner') { clearTimeout(OW.wait); if (m.ok) { if (OW.pending) { try { localStorage.setItem('cc_owner', OW.pending); } catch (e) {} OW.pending = ''; toast('👑 Owner mode on. Tap the crown', 3000); } ownerShow(true); } else { if (OW.pending) toast(m.wait ? 'Too many tries. Wait ' + m.wait + ' s' : 'Wrong code', 3000); else { try { localStorage.removeItem('cc_owner'); } catch (e) {} } OW.pending = ''; ownerShow(false); } return; }
     if (m.t === 'welcome') {
       setupReacts(); ownerAuto();
       joined = true; me = m; document.body.style.setProperty('--me', m.color || '#3b7bff'); document.body.classList.add('inGame'); tries = 0; joinTries = 0; netBanner(false); if (camMode) sendMsg({ t: 'camOn' }); setTimeout(motionGate, 50); calButton(); if (cal) sendMsg({ t: 'calib', yaw: Math.round(cal.yaw) }); sendMsg({ t: 'ctrl', mode: ctrlMode }); updateTiltUI();

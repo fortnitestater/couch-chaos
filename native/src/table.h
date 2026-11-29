@@ -74,6 +74,9 @@ struct Table : Game {
     float dA = angDiff(cA, wA); Spr(cA, cAv, cA + dA, 1.7f, dt); Spr(cR, cRv, wR, 1.9f, dt); Spr(cH, cHv, wH, 1.9f, dt); Spr(cF, cFv, wF, 2.0f, dt);
     for (int i = 0; i < 3; i++) { float* x = (&cT.x) + i; float* v = (&cTv.x) + i; Spr(*x, *v, (&wT.x)[i], 2.0f, dt); }
     cam.position = { cosf(cA) * cR, cH, sinf(cA) * cR }; cam.target = cT; cam.fovy = cF; cam.up = { 0, 1, 0 };
+    // never behind a wall of the room (back wall z -11.5, front z 21, sides x +-27): a far seat's eyes would look through the wainscot
+    cam.position.z = Clamp(cam.position.z, -10.0f, 19.5f); cam.position.x = Clamp(cam.position.x, -25.5f, 25.5f);
+    cine::room = { -25.5f, 25.5f, -10.0f, 19.5f };   // the cinematic shots too
   }
   // "MAYA'S TURN": whose eyes these are
   virtual bool PovHudOn() { return true; }
@@ -298,14 +301,17 @@ struct Table : Game {
     for (int k = 0; k < 9; k++) { float r = 1.2f + k * 0.62f; DrawCylinder({ 0, 0.0f + k * 0.001f, -0.2f }, r, r, 0.001f, 48, Fade(Hex(0xffe2a8), 0.02f)); }
     BeginBlendMode(BLEND_ALPHA); rlDrawRenderBatchActive(); rlEnableDepthMask();
   }
+  // is this seat right in front of the lens? (the camera glides round the table between turns and passes behind people)
+  bool InLens(int i, float r = 3.4f) { Vector3 s = Seat(i); return hypotf(s.x - cam.position.x, s.z - cam.position.z) < r; }
   void Seats(std::function<bool(int)> hot = nullptr, std::function<float(int)> cheer = nullptr) {
     for (int i = 0; i < N(); i++) {
+      if (InLens(i) && !cine::Busy()) continue;   // never a back filling the whole TV
       Vector3 s = Seat(i); bool h = hot ? hot(i) : i == turn;
       if (h) lit.Draw(prim.cyl, TRS({ s.x, -3.17f, s.z }, { 0, 0, 0 }, { 3.2f, 0.04f, 3.2f }), Fade(P(i).color, 0.9f));
       float yaw = atan2f(-s.x, -s.z);
       if (HaveFile("p0.glb")) {
         Vector3 c = Seat(i, 9.4f);
-        DrawModel("chair.glb", { c.x, -3.2f, c.z }, yaw, 3.4f);   // their chair, pushed back from the table
+        if (hypotf(c.x - cam.position.x, c.z - cam.position.z) > 4.6f || cine::Busy()) DrawModel("chair.glb", { c.x, -3.2f, c.z }, yaw, 3.4f);   // their chair, pushed back from the table (not when it is right under the lens)
         if (i != povHide || cine::Busy()) DrawToon({ s.x, -3.2f, s.z }, yaw, P(i).color, time + i, h ? 0.01f : 0, cheer ? cheer(i) : 0, 2.05f);   // a replay shows everyone, even the player whose eyes the camera was
       } else {
         lit.Draw(prim.cube, TRS({ s.x * 1.08f, -1.3f, s.z * 1.08f }, { 0, yaw, 0 }, { 1.7f, 2.6f, 0.35f }), Hex(0x5c2f1a));  // chair back
@@ -315,8 +321,10 @@ struct Table : Game {
   }
   void SeatNames(std::function<std::string(int)> extra = nullptr) {
     for (int i = 0; i < N(); i++) {
-      if (i == povHide) continue;   // that's whose eyes we are looking through
-      Vector3 s = Seat(i); Vector2 p = GetWorldToScreen({ s.x, HaveFile("p0.glb") ? 3.3f : 2.2f, s.z }, cam);
+      if (i == povHide || InLens(i)) continue;   // that's whose eyes we are looking through (or they are hidden, right in front of the lens)
+      Vector3 s = Seat(i), at = { s.x, HaveFile("p0.glb") ? 3.3f : 2.2f, s.z };
+      if (Vector3DotProduct(Vector3Subtract(at, cam.position), Vector3Subtract(cam.target, cam.position)) <= 0) continue;   // behind the camera
+      Vector2 p = GetWorldToScreen(at, cam); p.x = Clamp(p.x, 110.f, 1490.f); p.y = Clamp(p.y, 132.f, 840.f);   // the tag stays on screen
       hud::Tag(p.x, p.y - 26, P(i).color, P(i).name, 28);
       if (i == turn) Text(p.x, p.y - 62, 30, Hex(0xffd43b), "▼", 0, TS_HEAVY | TS_SHADOW);
       if (extra) { std::string e = extra(i); if (!e.empty()) Text(p.x, p.y + 10, 28, WHITE, e, 0, TS_HEAVY | TS_SHADOW); }

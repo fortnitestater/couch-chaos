@@ -149,6 +149,7 @@ struct Particles3D {
 
 // ---------- cinematic moments (cine.cpp): big plays cut to a movie shot with slow motion and effects ----------
 namespace cine {
+extern Vector4 room;   // x..y, z..w: a box the cinematic camera must stay inside (a room's walls); unused while y <= x
 enum Kind { BOOM, STRIKE, SMASH, GOAL, WIN, REVEAL, SNOW, KO };   // KO: a fighter goes down (a low, close shot that stays inside the ring)
 struct Shot {
   int kind = BOOM; Vector3 at{}; float size = 1;   // what the shot looks at, and how big it is (world units)

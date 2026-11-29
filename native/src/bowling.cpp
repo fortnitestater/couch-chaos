@@ -126,6 +126,7 @@ struct Lane {
   // the bowler on this lane
   int ph = 0; float t = 0, wait = 2, sx = 0, nz = -3.9f, slope = 0, hookN = 0, vz = 8; bool rel = false, cheer = false; float cheerT = 0, sfxT = 0; int downN = 0;
   unsigned hsh = 0; Color shirt = WHITE; Color ballCol = WHITE;
+  bool bump = true;          // its bumpers (a kids' party has them up; a league bowler doesn't)
   float swU = -1, rkT = 9;   // its pinsetter: the sweep (0..1 through the cycle, -1 parked) and how long ago it lowered a fresh rack
 };
 
@@ -163,7 +164,7 @@ struct Bowling : Classic {
   std::vector<int> order, pts, strikes, streak; int ti = -1, cur = 0, roll = 0, firstDown = 0, frames = 3, frameNo = 1, startMask = 1023;
   std::string phase = "aim", pop; Color popC = WHITE; float wait = 0, rollT = 0, aim = 0, camZ = -3, ts = 1, popT = 0, partyT = 3; bool again = false, fin = false, shot = false, crash = false;
   // a throw in progress: the bowler walks up and swings (windT), and lets go at W_REL
-  float windT = 0, wx = 0, wslope = 0, wvz = 8, whk = 0; bool wlet = false, bumpers = true; Shot camFrom{};   // bumpers: up on every lane (any bowler can switch them with the button on their phone)
+  float windT = 0, wx = 0, wslope = 0, wvz = 8, whk = 0; bool wlet = false; Shot camFrom{};   // bumpers: up on every lane (any bowler can switch them with the button on their phone)
   // the intro
   float introT = 0, fadeA = 0, fadeSpd = 1.1f, blackT = 0, impT = -1, camX = 0; int introWho = 0; bool introBlack = false, introFade = false, introThrown = false, introHit = false, introRose = false; int cues = 0;
   struct HeroPin { bool on = false; Vector3 p{}, q{}; float t = 0, ang = 0; } hero;
@@ -171,14 +172,18 @@ struct Bowling : Classic {
   int reactKind = 0; float reactDur = 1; bool reactCut = false, heroDraw = false, hideHud = false;   // reactKind: 1 strike, 2 spare, 3 nothing at all, 4 a few pins
   float personY = 0;   // hideHud: the scoreboard and captions stay off while the screen fades up from black
   Lane& Mine() { return lanes[-LMIN]; }
+  // bumpers are each bowler's own choice: the button on your phone sets yours, and the next bowler gets theirs back
+  std::vector<char> bumpOf;
+  bool Bump() const { return cur >= 0 && cur < (int)bumpOf.size() ? bumpOf[cur] != 0 : true; }
   ~Bowling() { for (Texture2D* t : { &carpet, &banner, &neon, &ads, &masking }) if (t->id) UnloadTexture(*t);
     for (Mesh* m : { &endsMesh[0], &endsMesh[1], &sweepMesh, &tableMesh, &rackMesh, &returnsMesh, &cappingMesh }) if (m->vertexCount) UnloadMesh(*m); Sfx("bowlRollOff"); Sfx("bowlGutterOff"); Sfx("bowlAmbienceOff"); }
 
   void Start() override {
-    InitCam(58); g_cineK = 0; frames = N() > 4 ? 2 : 3; pts.assign(N(), 0); strikes.assign(N(), 0); streak.assign(N(), 0);
+    InitCam(58); g_cineK = 0; frames = N() > 4 ? 2 : 3; pts.assign(N(), 0); strikes.assign(N(), 0); streak.assign(N(), 0); bumpOf.assign(N(), 1);
     for (int f = 0; f < frames; f++) for (int i = 0; i < N(); i++) order.push_back(i);
     for (int k = LMIN; k <= LMAX; k++) {
       Lane L; L.k = k; L.kind = k == BIRTHDAY ? 2 : k == FOOD ? 1 : 0; L.pins.Reset(); L.hsh = 5 + (unsigned)(k + 9) * 7; L.wait = frand(0.5f, 6.0f);
+      L.bump = k == BIRTHDAY || (unsigned)(k * 37 + 11) % 5 < 2;   // the other lanes: some have the bumpers up, most don't
       const unsigned SH[] = { 0xe03131, 0x1c7ed6, 0x2f9e44, 0xf08c00, 0x9c36b5, 0x0b7285, 0xd6336c, 0x495057 }; L.shirt = Hex(SH[(k + 9) % 8]); L.ballCol = Hex(SH[(k + 13) % 8]);
       lanes.push_back(L);
     }
@@ -207,7 +212,7 @@ struct Bowling : Classic {
     static const float CU[] = { 0.5f, 1.15f, 1.75f, 2.35f };   // whooshes on the cuts of the flyover
     if (cues < 4 && introT >= CU[cues]) { Sfx("introWhoosh"); cues++; }
     if (!introThrown && introT >= I_REL) {   // the ball goes: fast, straight at the pocket
-      introThrown = true; L.ball = Ball(); L.ball.bump = bumpers; L.ball.x = 0; L.ball.z = -0.1f; L.ball.vz = 12.5f; L.ball.vx = 0.0038f * 12.5f; L.ball.on = true; Sfx("introThrow"); Shake(2);
+      introThrown = true; L.ball = Ball(); L.ball.bump = Bump(); L.ball.x = 0; L.ball.z = -0.1f; L.ball.vz = 12.5f; L.ball.vx = 0.0038f * 12.5f; L.ball.on = true; Sfx("introThrow"); Shake(2);
     }
     if (introThrown && !introHit && (L.pins.hits > 0 || introT > I_REL + 2.4f)) {   // contact: one pin leaves the deck, straight for the camera
       introHit = true; impT = introT; L.pins.hits = 0; L.pins.bigHit = 0;
@@ -245,11 +250,11 @@ struct Bowling : Classic {
     Pop(P(cur).name + (roll == 0 ? " · FRAME " + I(frameNo) + "/" + I(frames) : " · 2ND BALL"), P(cur).color);
   }
   std::string BowlL(bool mine) {
-    char b[320]; snprintf(b, sizeof b, "{\"name\":\"bowl\",\"mine\":%s,\"who\":%s,\"frame\":%d,\"frames\":%d,\"ball\":%d,\"pins\":%d,\"bump\":%d,\"ph\":\"aim\"}", mine ? "true" : "false", kit::Q(P(cur).name).c_str(), std::min(frameNo, frames), frames, roll + 1, Mine().pins.Mask(), bumpers ? 1 : 0);
+    char b[320]; snprintf(b, sizeof b, "{\"name\":\"bowl\",\"mine\":%s,\"who\":%s,\"frame\":%d,\"frames\":%d,\"ball\":%d,\"pins\":%d,\"bump\":%d,\"ph\":\"aim\"}", mine ? "true" : "false", kit::Q(P(cur).name).c_str(), std::min(frameNo, frames), frames, roll + 1, Mine().pins.Mask(), Bump() ? 1 : 0);
     return b;
   }
   void SendBowl(const char* ph, const std::string& msg = "") {   // every phone gets the lane live
-    Lane& L = Mine(); char b[260]; snprintf(b, sizeof b, "{\"t\":\"bowl\",\"ph\":\"%s\",\"x\":%.3f,\"z\":%.2f,\"pins\":%d,\"bump\":%d,\"msg\":%s}", ph, -L.ball.x, L.ball.on ? L.ball.z : 0.3f, L.pins.Mask(), bumpers ? 1 : 0, kit::Q(msg).c_str());
+    Lane& L = Mine(); char b[260]; snprintf(b, sizeof b, "{\"t\":\"bowl\",\"ph\":\"%s\",\"x\":%.3f,\"z\":%.2f,\"pins\":%d,\"bump\":%d,\"msg\":%s}", ph, -L.ball.x, L.ball.on ? L.ball.z : 0.3f, L.pins.Mask(), Bump() ? 1 : 0, kit::Q(msg).c_str());
     for (int i = 0; i < N(); i++) if (!P(i).bot) Send(i, b);
   }
   // The throw. xn: where on the foul line (-1..1, screen-right +) · aimN: the straight part of the line · hookN: how late it curves · power 0..1
@@ -266,7 +271,7 @@ struct Bowling : Classic {
     phase = "windup"; rollT = 0; sendT = 0; SendBowl("roll");
   }
   void LetGo() {
-    Lane& L = Mine(); L.ball = Ball(); L.ball.bump = bumpers; L.ball.x = wx; L.ball.z = -0.1f; L.ball.vx = wslope * wvz; L.ball.vz = wvz; L.ball.on = true; L.ball.ax = AMAX * whk;
+    Lane& L = Mine(); L.ball = Ball(); L.ball.bump = Bump(); L.ball.x = wx; L.ball.z = -0.1f; L.ball.vx = wslope * wvz; L.ball.vz = wvz; L.ball.on = true; L.ball.ax = AMAX * whk;
     wlet = true; phase = "roll"; rollT = 0; Sfx("bowlRelease"); Sfx("bowlRollOn"); Shake(3); sendT = 0; SendBowl("roll");
   }
   void BotThrow() {
@@ -280,7 +285,7 @@ struct Bowling : Classic {
   void Act(int p, const std::string& k, int n, float pw) override {
     Back(p);
     if (p != cur) return;
-    if (k == "bumpers") { if (phase == "aim") { bumpers = n != 0; SendBowl("aim"); Sfx("tink"); } return; }
+    if (k == "bumpers") { if (phase == "aim" && p >= 0 && p < (int)bumpOf.size()) { bumpOf[p] = n != 0; SendBowl("aim"); Sfx("tink"); } return; }
     float a = 0, b = 0, c = 0;
     if (k.rfind("bowlaim:", 0) == 0) { if (sscanf(k.c_str() + 8, "%f|%f|%f", &a, &b, &c) == 3) { bxn = Clamp(a, -1.f, 1.f); baimN = Clamp(b, -1.f, 1.f); bhookN = Clamp(c, -1.f, 1.f); bpowN = pw; aimLive = true; } return; }
     if (k.rfind("bowl:", 0) == 0) { if (sscanf(k.c_str() + 5, "%f|%f|%f", &a, &b, &c) == 3) Throw(a, b, c, Clamp(pw, 0.18f, 1.f)); return; }
@@ -380,7 +385,7 @@ struct Bowling : Classic {
           float tgt = frand(0, 1) < 0.5f ? -0.075f : 0.075f; L.slope = (tgt - L.sx - AMAX * L.hookN * HookI(HEAD_Z) / (L.vz * L.vz)) / HEAD_Z + frand(-0.007f, 0.007f); } break;
       case 1: L.nz = Lerp(-3.9f, -0.7f, Clamp(L.t / 1.7f, 0.f, 1.f)); if (L.t > 1.7f) { L.ph = 2; L.t = 0; } break;
       case 2:
-        if (!L.rel && L.t > 0.3f) { L.rel = true; L.ball = Ball(); L.ball.bump = bumpers; L.ball.x = L.sx; L.ball.z = -0.1f; L.ball.vx = L.slope * L.vz; L.ball.vz = L.vz; L.ball.on = true; L.ball.ax = AMAX * L.hookN; }
+        if (!L.rel && L.t > 0.3f) { L.rel = true; L.ball = Ball(); L.ball.bump = L.bump; L.ball.x = L.sx; L.ball.z = -0.1f; L.ball.vx = L.slope * L.vz; L.ball.vz = L.vz; L.ball.on = true; L.ball.ax = AMAX * L.hookN; }
         if (L.t > 0.7f) { L.ph = 3; L.t = 0; } break;
       case 3:
         if ((L.ball.z > PIT_Z + 0.4f && !L.pins.Moving()) || L.t > 8) {
@@ -670,7 +675,7 @@ struct Bowling : Classic {
       lit.Rough(0.08f); lit.Pattern(PAT_LANE); lit.Draw(prim.cube, TRS({ lx, -0.01f, 9.75f }, { 0, 0, 0 }, { 1.05f, 0.02f, 19.5f }), Hex(0xe0a865)); lit.Pattern(PAT_NONE); lit.Rough(0.5f);
       for (int s = -1; s <= 1; s += 2) lit.Draw(prim.cube, TRS({ lx + s * 0.65f, -0.07f, 9.75f }, { 0, 0, 0 }, { 0.25f, 0.02f, 19.5f }), Hex(0x14141c));   // gutters
       lit.Draw(prim.cube, TRS({ lx, 0.003f, 0.0f }, { 0, 0, 0 }, { 1.05f, 0.012f, 0.05f }), Hex(0xd7263d));   // foul line
-      if (bumpers) for (int sd = -1; sd <= 1; sd += 2) DrawBumper(lx, sd, std::abs(k) <= 3);
+      if (k == 0 ? Bump() : lanes[k - LMIN].bump) for (int sd = -1; sd <= 1; sd += 2) DrawBumper(lx, sd, std::abs(k) <= 3);
       for (int i = -3; i <= 3; i++) lit.Draw(prim.cone, TRS({ lx + i * 0.12f, 0.005f, 4.6f + fabsf((float)i) * 0.3f }, { PI / 2, 0, 0 }, { 0.04f, 0.12f, 0.01f }), Hex(0x5b2d7a));   // the arrows
       { Lane& L = lanes[k - LMIN]; DrawLaneEnd(lx, k, k == 0 ? sweepU : L.swU, LaneLift(L)); if (k == LMIN) { lit.Rough(0.4f); DrawProp(EndsMesh(false), MatrixIdentity()); lit.Rough(0.5f); } }
       lit.Draw(prim.cube, TRS({ lx, 3.5f, 21.9f }, { 0, 0, 0 }, { PITCH, 1.2f, 0.3f }), Hex(0x0f0c22));      // the masking unit over the machine
@@ -845,8 +850,8 @@ struct Bowling : Classic {
       Text(800 + 14, 134 - 8 * (1 - kk), fs, Fade(WHITE, a), pop, 0, TS_DISPLAY | TS_SHADOW);
     }
     if (phase != "intro" && !hideHud) {   // is the lane's bumper rail up?
-      UI::Box({ 1340, 24, 236, 46 }, 23, Hex(0x0b1020, 190)); DrawCircle(1368, 47, 8, bumpers ? Hex(0xffd43b) : Hex(0x6b7280));
-      Text(1462, 48, 24, bumpers ? WHITE : Hex(0xaab2c5), bumpers ? "BUMPERS ON" : "BUMPERS OFF", 0, TS_DISPLAY | TS_SHADOW);
+      UI::Box({ 1340, 24, 236, 46 }, 23, Hex(0x0b1020, 190)); DrawCircle(1368, 47, 8, Bump() ? Hex(0xffd43b) : Hex(0x6b7280));
+      Text(1462, 48, 24, Bump() ? WHITE : Hex(0xaab2c5), Bump() ? "BUMPERS ON" : "BUMPERS OFF", 0, TS_DISPLAY | TS_SHADOW);
     }
     if (phase == "aim" && !hideHud) Hint(P(cur).bot ? P(cur).name + " is aiming…" : P(cur).name + ": slide the ball, flick it up, curve the flick for a hook!", P(cur).color);
     if (fadeA > 0.001f) DrawRectangle(0, 0, W, H, Fade(BLACK, Clamp(fadeA, 0.f, 1.f)));   // the black of the intro (and a quick dip when the view cuts back to your eyes)

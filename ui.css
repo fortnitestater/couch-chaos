@@ -468,8 +468,9 @@ body.landing { overflow: auto; touch-action: auto; user-select: auto; -webkit-us
 .owCard { width: min(300px, 86vw); padding: 18px; border-radius: 22px; background: #16173a; box-shadow: 0 0 0 2px rgba(255, 212, 59, .5); text-align: center; }
 .owCard b { font-size: 34px; } .owCard input { width: 100%; margin: 10px 0; padding: 12px; border-radius: 12px; border: 0; font: 700 18px system-ui; text-align: center; letter-spacing: .1em; box-sizing: border-box; }
 .owRow { display: flex; gap: 10px; } .owRow button { flex: 1; padding: 11px; border: 0; border-radius: 12px; font: 800 15px system-ui; background: rgba(255, 255, 255, .14); color: #fff; } .owRow #owGo { background: #ffd43b; color: #1b1236; }
-.owCrown { position: fixed; left: 8px; bottom: calc(8px + env(safe-area-inset-bottom)); z-index: 60; width: 40px; height: 40px; border-radius: 50%; border: 0; font-size: 20px; background: rgba(255, 212, 59, .22); backdrop-filter: blur(6px); opacity: .6; }
-.owPanel { position: fixed; left: 8px; right: 8px; bottom: calc(56px + env(safe-area-inset-bottom)); z-index: 70; padding: 12px; border-radius: 22px; background: rgba(18, 16, 48, .96); box-shadow: 0 10px 34px rgba(0, 0, 0, .5), inset 0 0 0 1.5px rgba(255, 212, 59, .45); }
+.owCrown { flex: none; width: 34px; height: 34px; padding: 0; border-radius: 50%; border: 0; font-size: 18px; line-height: 1; background: rgba(255, 212, 59, .16); box-shadow: inset 0 0 0 1.5px rgba(255, 212, 59, .7); }
+.padBody #meDot, .padBody #meName { touch-action: manipulation; -webkit-user-select: none; user-select: none; }
+.owPanel { position: fixed; left: 8px; right: 8px; top: calc(62px + env(safe-area-inset-top)); z-index: 70; padding: 12px; border-radius: 22px; background: rgba(18, 16, 48, .96); box-shadow: 0 10px 34px rgba(0, 0, 0, .5), inset 0 0 0 1.5px rgba(255, 212, 59, .45); }
 .owHead { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; } .owHead b { color: #ffd43b; letter-spacing: .08em; } .owHead button { border: 0; background: none; color: #fff; font-size: 18px; }
 .owGrid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; } .owGrid button { padding: 12px 6px; border: 0; border-radius: 14px; font: 800 14px system-ui; color: #fff; background: rgba(255, 255, 255, .12); } .owGrid button.done { background: #51cf66; color: #0b2a12; }
 .bwWrap { position: relative; flex: 1; min-height: 0; border-radius: 20px; overflow: hidden; background: #17102e; box-shadow: inset 0 0 0 2px rgba(255, 255, 255, .14), 0 8px 24px rgba(0, 0, 0, .35); touch-action: none; }
@@ -599,3 +600,16 @@ body.dockOn #stage { padding-bottom: 150px; box-sizing: border-box; }
 }
 .fiSide { flex: none; font: 900 13px system-ui, sans-serif; font-style: normal; padding: 4px 10px; border-radius: 10px; background: var(--me, #3b7bff); color: #fff; box-shadow: 0 2px 6px rgba(0, 0, 0, .35); }
 .fiSide:empty { display: none; }
+/* a fanned hand always fits the phone: the more cards, the smaller and more overlapped (each card's corner index stays visible) */
+.padBody .gpHand.fan.n3 .pcard { --w: min(38vw, 180px); margin: 0 calc(var(--w) * -0.25); }
+.padBody .gpHand.fan.n4 .pcard { --w: min(34vw, 165px); margin: 0 calc(var(--w) * -0.3); }
+.padBody .gpHand.fan.n5 .pcard, .padBody .gpHand.fan.n6 .pcard, .padBody .gpHand.fan.n7 .pcard { --w: min(29vw, 140px); margin: 0 calc(var(--w) * -0.34); }
+/* card hands (Color Storm, Avalanche): cards never overlap or fall off the screen. Many cards: more columns, and the hand scrolls */
+.padBody .gpHand:not(.fan) { grid-auto-rows: max-content; overflow-y: auto; overscroll-behavior: contain; }
+.padBody .gpHand:not(.fan) > .tcard { height: auto; align-self: start; }
+.padBody .gpHand:not(.fan):has(> .tcard:nth-child(7)) { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.padBody .gpHand:not(.fan):has(> .tcard:nth-child(13)) { grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; }
+/* picking a colour: four compact buttons in a 2 x 2 grid, all on screen */
+.padBody .gpBtns:has(> [data-b^="col"]) { display: grid !important; grid-template-columns: 1fr 1fr; flex: 0 0 auto; min-height: 0; gap: 10px !important; padding-bottom: 6px; }
+.padBody .gpBtns:has(> [data-b^="col"]) .pbtn2 { min-height: 64px !important; font-size: 24px !important; }
+.padBody .gpanel:has(.gpBtns > [data-b^="col"]) .gpHand { flex: 1 1 0; max-height: none; min-height: 0; }

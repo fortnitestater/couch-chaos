@@ -118,7 +118,9 @@ struct Elf : Show {   // (the game id stays "elf")
       if (res) {
         Text(800, 245, 46, Hex(0xffe066), "The word was: " + word, 0, TS_DISPLAY | TS_SHADOW);
         Text(800, 295, 24, Hex(0xdfe6ff), "The imposter (" + P(elf).name + ") only had the clue: " + clue, 0, TS_HEAVY | TS_PLAIN, 1100);
-        for (int i = 0; i < N(); i++) Text(N() <= 4 ? 800 : 800 + (i % 2 ? 250 : -250), N() <= 4 ? 352 + i * 34 : 352 + (i / 2) * 34, 22, P(i).color, P(i).name + " → " + (votes[i] >= 0 ? P(votes[i]).name : std::string("—")), 0, TS_HEAVY | TS_PLAIN);   // who voted for whom
+        // who voted for whom: on one or two lines under the middle of the panel (the big banner flashes across the middle)
+        std::string ln[2]; for (int i = 0; i < N(); i++) { std::string& L = ln[N() > 4 && i >= (N() + 1) / 2]; L += (L.empty() ? "" : "   ·   ") + P(i).name + " → " + (votes[i] >= 0 ? P(votes[i]).name : std::string("—")); }
+        for (int k = 0; k < 2; k++) if (!ln[k].empty()) Text(800, 452 + k * 32, 22, Hex(0xdfe6ff), ln[k], 0, TS_HEAVY | TS_PLAIN, 1120);
       }
     } else if (phase == "end") Heading("FINAL SCORES", "IMPOSTER", 70, 52);
     PodiumLabels([&](int i) -> std::string {
