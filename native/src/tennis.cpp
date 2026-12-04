@@ -19,6 +19,22 @@ struct Tennis : Classic {
   int level = 0, played = 0; std::string endMsg;   // endMsg: who won (for the phones at the end) · played: points so far (the level is fixed once the match is under way)
   static constexpr float AI_RET[3] = { 0.55f, 0.72f, 0.93f }, AI_REACH[3] = { 1.5f, 1.7f, 2.1f }, AI_RUN[3] = { 4.8f, 5.8f, 7.0f }, AI_ERR[3] = { 0.30f, 0.12f, 0.0f }, AI_SMASH[3] = { 0.0f, 0.15f, 0.3f };
   static constexpr float H_REACH[3] = { 7.0f, 5.4f, 4.6f }, H_GOOD[3] = { 4.5f, 3.2f, 2.4f };
+  // ----- THE SHOT SYSTEM. A person's ball is decided by four things, never by chance: the SHOT they picked (DRIVE / LOB / DROP / SLICE; a ball that
+  // comes down over your head in the front court can be SMASHED), WHERE they flicked (left / right), HOW HARD (the flick's speed) and WHEN (timing).
+  //  * timing: the ideal moment is when the ball reaches your racket (the ring on the phone closes then). PERFECT goes exactly where you aimed, at full
+  //    pace. EARLY pulls the ball to your left and short (into the net if very early), LATE pushes it to your right and long; the further off, the further.
+  //  * strength: harder = faster and deeper; past ~85% a drive, lob or smash sails long unless the timing is perfect. A tired player's drive carries long.
+  //  * reach: you run to the ball by yourself, as fast as your legs (and stamina) allow; a ball you can't get to is a winner. A stretch is a weak shot.
+  // The bots play by the same rules; only their timing has a spread (EASY wide, HARD tight).
+  static constexpr float TW_PERF[3] = { 0.10f, 0.075f, 0.06f }, TW_GOOD[3] = { 0.20f, 0.15f, 0.12f }, TW_OK[3] = { 0.32f, 0.25f, 0.20f };   // timing windows (s), by level
+  static constexpr float T_EARLY = 0.6f, T_LATE = 0.28f, LAT = 0.05f;   // the earliest flick that is held for the ball, the latest that still connects; a flick reaches the TV ~50 ms late
+  static constexpr float ERRK[3] = { 0.55f, 0.8f, 1.0f }, REACH_H[3] = { 1.9f, 1.6f, 1.4f }, AI_SIG[3] = { 0.22f, 0.13f, 0.075f };   // how far a mistimed ball strays; racket reach (m); the bots' timing spread
+  struct Pend { bool on = false; int i = -1; float at = 0, tau = 0, pow = 0.6f, aim = 0; int shot = 0; } pend;   // a flick that is waiting for the ball to arrive
+  bool overhead = false;   // the coming ball can be smashed (it comes down over the receiver's head in the front court)
+  std::vector<int> gradeOf; std::vector<float> gradeT, tauOf;   // by player id (+ the machine): the last hit's timing, shown on the TV and the phone
+  int Grade(float tau) const { float a = fabsf(tau); return a <= TW_PERF[level] ? 3 : a <= TW_GOOD[level] ? 2 : a <= TW_OK[level] ? 1 : 0; }   // 3 PERFECT, 2 GOOD, 1 EARLY/LATE, 0 WAY OFF
+  static float S01(float x) { x = Clamp(x, 0.f, 1.f); return x * x * (3 - 2 * x); }
+  static float Gauss() { return frand(-1, 1) + frand(-1, 1) + frand(-1, 1); }   // ~N(0, 1)
   // the match: EASY = first to 3 points, NORMAL = first to 5 points (plain counting, no 15-30-40), HARD = the classic game (deuce) twice
   bool Quick() const { return level < 2; }
   int PointsToWin() const { return level == 0 ? 5 : 7; }   // the big points (ace, smash, fireball, bullseye) count double, so a match is still short
@@ -41,7 +57,13 @@ struct Tennis : Classic {
   void ResetCounters() { cReach = cRet = 1; cVolley = cSmash = cNoPower = false; }
   static float NetNess(const Pl& q) { return Clamp((HL - fabsf(q.pos.z)) / (HL - 3.5f), 0.f, 1.f); }   // 0 = on the baseline, 1 = at the net
   const Pl* Opp(int team) { const Pl* o = nullptr; for (auto& q : on) if (q.team != team && (!o || fabsf(q.pos.z) < fabsf(o->pos.z))) o = &q; return o; }   // the opponent closest to the net   // hitDue: the moment the ball reaches the receiver (they run to be there on time)
-  void NewTargets() { float w = Doubles() ? DW : HW; for (int tm = 0; tm < 2; tm++) tgt[tm].p = { frand(-0.75f, 0.75f) * (w - 0.7f), 0, Side(tm) * frand(3.4f, HL - 1.8f) }; }
+  void NewTargets() {   // the OPEN COURT on each side: the spot farthest from the players there (where they are heading). A ball sent there is the hardest to get to
+    float w = Doubles() ? DW : HW;
+    for (int tm = 0; tm < 2; tm++) { float best = -1; Vector3 at = { 0, 0, Side(tm) * 7 };
+      for (int ix = 0; ix < 5; ix++) for (int iz = 0; iz < 4; iz++) { Vector3 c = { (-0.75f + 0.375f * ix) * (w - 0.6f), 0, Side(tm) * (3.5f + iz * (HL - 5.0f) / 3) }; float dm = 1e9f;
+        for (auto& q : on) if (q.team == tm) dm = fminf(dm, hypotf(q.goal.x - c.x, q.goal.z - c.z)); if (dm > best) { best = dm; at = c; } }
+      tgt[tm].p = at; }
+  }
   // ball kids: they wait by the net; after each point the nearest one runs out, picks the ball up and carries it back
   struct Kid { Vector3 pos, home; int mode = 0; float yaw = 0; };   // 0 waiting, 1 fetching, 2 carrying it back
   std::vector<Kid> kids; bool kidSent = false;
@@ -89,7 +111,7 @@ struct Tennis : Classic {
   ~Tennis() { if (crowdMesh.vertexCount) UnloadMesh(crowdMesh); if (adTex.id) UnloadTexture(adTex); if (scrTex.id) UnloadTexture(scrTex); }
 
   void Start() override {
-    InitCam(40); hits.assign(N(), 0); stamina.assign(N() + 1, 1.f); heat.assign(N() + 1, 0.f);
+    InitCam(40); hits.assign(N(), 0); stamina.assign(N() + 1, 1.f); heat.assign(N() + 1, 0.f); gradeOf.assign(N() + 1, -1); gradeT.assign(N() + 1, 0.f); tauOf.assign(N() + 1, 0.f);
     for (int i = 0; i < N(); i++) teamQ[i % 2].push_back(i);
     if (N() == 1) { /* solo: a bot-free practice — the far side is played by an AI ball machine */ }
     for (int r = 0; r < 7; r++) {
@@ -116,7 +138,7 @@ struct Tennis : Classic {
     server = sidx; float sx = ((pts[0] + pts[1]) % 2 ? -1.f : 1.f) * 1.4f * -Side(serveTeam);
     on[server].pos = on[server].goal = { sx, 0, Side(serveTeam) * (HL + 0.5f) };
     for (auto& p : on) if (p.team != serveTeam && p.pos.z * Side(p.team) > 8) { p.pos.x = p.goal.x = -sx * 0.8f; }
-    live = false; bounced = false; bounces = 0; trail.clear(); phase = "serve"; smashLive = false; fireLive = false; volleyLive = false; ResetCounters(); path.clear();
+    live = false; bounced = false; bounces = 0; trail.clear(); phase = "serve"; smashLive = false; fireLive = false; volleyLive = false; ResetCounters(); path.clear(); pend.on = false; overhead = false;
     NewTargets(); stamina[N()] = 1.f; for (auto& q : on) { Stam(q) = fminf(1.f, Stam(q) + 0.06f); q.yaw = q.team == 0 ? 0.f : PI; }
     if (!calledPlay) { calledPlay = true; Say(0, serveTeam ? "Blue to serve. Play!" : "Red to serve. Play!"); }
     else if (frand(0, 1) < 0.3f) Say(0, "Quiet, please."); tossT = -1; recv = -1; hitAt = -1; rally = 0;
@@ -162,9 +184,14 @@ struct Tennis : Classic {
   }
   // where (and when) the receiver should hit: after the bounce, when the ball comes down to ~1 m
   void Predict() {
-    Vector3 p = bp, v = bv; bool b = bounced; float tt = 0, sp = spin; const float back = HL + 1.0f;
+    Vector3 p = bp, v = bv; bool b = bounced; float tt = 0, sp = spin; const float back = HL + 1.0f; overhead = false; int rt = 1 - lastHitTeam;
     for (int k = 0; k < 1800; k++) {
-      float dt = 1 / 240.f; Vector3 pv = v; Fly(p, v, sp, dt); tt += dt;
+      float dt = 1 / 240.f; Vector3 pv = v; float py0 = p.y; Fly(p, v, sp, dt); tt += dt;
+      // a ball that drops through head height (2.75 m) over the receiver's front court, before it bounces, can be SMASHED, if somebody can get under it in time
+      if (!b && v.y < 0 && py0 > 2.75f && p.y <= 2.75f && p.z * Side(rt) > 0 && fabsf(p.z) > 1.2f && fabsf(p.z) < SVC + 0.8f) {   /* only a SHORT high ball: a deep lob is a good shot, not a gift */
+        for (auto& q : on) if (q.team == rt) { bool ai = q.pid < 0 || P(q.pid).bot; float run = (ai ? AI_RUN[level] : 6.6f) * Fat(Stam(q)) * RM(q.team);
+          if (hypotf(q.pos.x + HandSide(q.team) - p.x, q.pos.z - p.z) - REACH_H[level] < run * tt) { hitPt = p; hitAt = tt; overhead = true; return; } }
+      }
       if (p.y < 0.033f && v.y < 0) { Bounce(p, v, sp); if (b) break; b = true; continue; }
       if (!b) continue;
       // after the bounce: take it at the top of the bounce if that's a nice height, else on the way down at ~1.2 m,
@@ -195,7 +222,7 @@ struct Tennis : Classic {
     } if (k == cine::SMASH) {   // debug: smash the ball the server just tossed (or one at the first player's racket)
       bool toss = phase == "serve" && tossT >= 0 && server >= 0; int hi = toss ? server : 0;
       if (!toss) bp = Vector3Add(RacketPt(on[hi]), { 0.1f, 1.05f, 0 });
-      phase = "rally"; tossT = 0; Hit(hi, 1.0f, 0.3f, true); } else if (k == cine::WIN) WinShot(on[0].team); }
+      phase = "rally"; tossT = 0; Hit(hi, 1.0f, 0.3f, 0.f, 4); } else if (k == cine::WIN) WinShot(on[0].team); }
   // ----- officials -----
   Vector3 JudgePos(int j) { return j == 0 ? Vector3{ DW + 1.1f, 0, -(HL + 3.0f) } : j == 1 ? Vector3{ -(DW + 1.1f), 0, HL + 3.0f } : j == 2 ? Vector3{ DW + 2.3f, 0, HL * 0.5f } : Vector3{ -(DW + 2.3f), 0, -HL * 0.5f }; }
   void Say(int who, const std::string& shown, const std::string& spoken = "") {
@@ -244,80 +271,75 @@ struct Tennis : Classic {
     if (o && frand(0, 1) < (level == 0 ? 0.12f : level == 1 ? 0.45f : 0.85f)) { if (Stam(*o) < 0.4f) return 0; float nn = NetNess(*o); if (nn > 0.5f) return 1; if (nn < 0.28f) return 2; }
     return r < 0.1f ? 1 : r < 0.22f ? 2 : r < 0.42f ? 3 : 0;
   }
-  void Hit(int i, float power, float aim, bool good, int shot = 0) {
+  // the racket meets the ball. aim: -1..1 across the court (world x), tau: the timing (s, < 0 early), shot: 0 DRIVE 1 LOB 2 DROP 3 SLICE 4 SMASH
+  void Hit(int i, float power, float aim, float tau, int shot = 0, bool stretch = false) {
     Pl& p = on[i]; lastHitTeam = p.team; rally++; if (p.pid >= 0) hits[p.pid]++;
     bool aiP = p.pid < 0 || P(p.pid).bot;
-    bool cv = cVolley, cs = cSmash, cn = cNoPower; ResetCounters(); volleyLive = false;   // what the ball that just arrived did to this hit
-    static const float SCB[4] = { 0.045f, 0.03f, 0.022f, 0.012f }, SCP[4] = { 0.06f, 0.02f, 0.01f, 0.f };   // breath: a drive tires you out, a slice saves your legs
-    Stam(p) = fmaxf(0.f, Stam(p) - (SCB[shot & 3] + SCP[shot & 3] * power)); float fat = Fat(Stam(p)); power *= 0.85f + 0.15f * fat;   // a tired player hits softer
-    if (cn) power = fminf(power, 0.65f);   // a slice comes in with no pace: there is nothing to hit it back with
-    if (!aiP && level < 2) {   // a little help for people: the shot drifts toward the open part of the court, and an easy-mode swing is always a good one
-      float wl0 = Doubles() ? DW : HW, ox = 0; int nn = 0; for (auto& q : on) if (q.team != p.team) { ox += q.pos.x; nn++; }
-      if (nn) { ox /= nn; float away = Clamp(-ox / wl0 * 1.6f, -0.95f, 0.95f); aim = Lerp(aim, away, level == 0 ? 0.6f : 0.3f); }
-      if (level == 0) good = true;
+    bool cn = cNoPower; ResetCounters(); volleyLive = false;
+    bool oh = overhead; overhead = false; if (oh && shot != 2) shot = 4;   // over your head: anything but a drop volley is a SMASH
+    shot = (int)Clamp((float)shot, 0, 4);
+    static const float SCB[5] = { 0.045f, 0.03f, 0.022f, 0.012f, 0.04f }, SCP[5] = { 0.06f, 0.02f, 0.01f, 0.f, 0.03f };   // breath: a drive tires you out, a slice saves your legs
+    Stam(p) = fmaxf(0.f, Stam(p) - (SCB[shot] + SCP[shot] * power)); float fat = Fat(Stam(p));
+    if (cn) power = fminf(power, 0.7f);   // a slice comes in low and slow: there is no pace to borrow
+    if (stretch) power = fminf(power, 0.45f);
+    int gr = Grade(tau); if (stretch) gr = std::min(gr, 1);
+    float ek = ERRK[level], e = fmaxf(0.f, fabsf(tau) - TW_PERF[level]) / (TW_OK[level] - TW_PERF[level]), sgn = tau < 0 ? -1.f : 1.f;   // e: 0 = perfect, 1 = the edge of EARLY/LATE; sgn -1 early, +1 late
+    float dev = 3.0f * e * sqrtf(e);   // how far the ball strays (m): ~0.9 at the edge of GOOD, 3 at the edge of EARLY / LATE, 5+ way off
+    float wl = Doubles() ? DW : HW, leftW = p.team == 0 ? 1.f : -1.f;   // the hitter's left, in world x
+    static const float LATK[5] = { 1.f, 0.8f, 0.7f, 0.6f, 1.2f }, DEPK[5] = { 1.f, 1.f, 1.2f, 0.6f, 1.f };   // how much each shot strays (a slice is the safe one)
+    float tx = Clamp(aim, -1.f, 1.f) * (wl - 0.35f) - sgn * leftW * dev * LATK[shot] * (0.7f + 0.5f * power);   // across: your aim, pulled left early / pushed right late
+    float depth, spd, tmul = 1, sp;   // depth: metres past the net
+    switch (shot) {
+      case 1: depth = Lerp(6.0f, HL - 0.5f, S01((power - 0.2f) / 0.6f)); spd = 13 + 3 * power; tmul = 1.12f; sp = 80; break;   // LOB: a soft one lands short (and gets smashed), a firm one goes deep
+      case 2: depth = 1.3f + power * 6.0f; spd = 9 + 3 * power; sp = -150; break;                                             // DROP: soft = just over the net, hard = sits up mid-court
+      case 3: depth = Lerp(7.0f, HL - 1.0f, S01(power)); spd = 14 + 4 * power; sp = -210; break;                              // SLICE: low, slow, safe
+      case 4: depth = Lerp(6.0f, HL - 1.4f, S01(power)); spd = 28 + 10 * power; sp = 40; break;                               // SMASH
+      default: depth = Lerp(5.5f, HL - 0.6f, S01((power - 0.25f) / 0.6f)); spd = 18 + 16 * power; sp = 120 + 90 * power; break;   // DRIVE: harder = faster and deeper
     }
-    // harder swings go deeper and closer to the lines: more winners, more close calls (and the odd one out)
-    float risk = Clamp((power - 0.55f) / 0.45f, 0, 1), wl = Doubles() ? DW : HW;
-    float tz = -Side(p.team) * Lerp(HL - 2.2f - frand(0, 2.5f) * (good ? 0.6f : 1), HL - frand(-0.25f, 0.9f), risk * 0.85f);
-    float tx = Clamp(aim, -1, 1) * wl * (0.78f + 0.2f * risk) + frand(-0.4f, 0.4f) * (1 + risk * 0.4f);
-    // a SMASH is rare: a high ball, a hard swing and good timing (the AI only sometimes goes for it) — and nobody can return it
-    bool ai = p.pid < 0 || P(p.pid).bot;
-    bool smash = bp.y > (ai || level > 0 ? 1.75f : 1.55f) && power >= (ai || level > 0 ? 0.75f : 0.55f) && good && (!ai || frand(0, 1) < AI_SMASH[level]);
-    if (cn) smash = false;
-    if (cs && good && (!ai || frand(0, 1) < 0.85f)) smash = true;   // a lob that is too short, or to a player on the baseline, is smashed
-    if (cv && (good || level == 0)) { smash = true; volleyLive = true; }   // a drop shot to a player at the net is volleyed away for a winner
-    float& hv = Heat(p); bool fire = hv >= 1.f && !cn && (!ai || (level > 0 && frand(0, 1) < (level == 1 ? 0.4f : 0.7f)));   // a full POWER meter: this hit is a FIREBALL
-    if (fire) smash = true;
-    if (smash) { float w = Doubles() ? DW : HW; tz = -Side(p.team) * frand(HL * 0.45f, HL * 0.72f); tx = Clamp(aim, -1, 1) * w * 0.55f; }
-    float spd = (fire ? 38 : smash ? 34 : 20 + power * 13) * (good ? 1 : 0.82f) * (ai && level == 0 ? 0.85f : 1.f) * (0.9f + 0.1f * fat);
-    if (Pvp() && !smash && rally > 4) spd = fminf(36.f, spd * fminf(1.7f, 1 + 0.06f * (rally - 4)));   // a long rally gets faster until somebody cannot keep up
-    spin = smash ? 40.f : power > 0.7f ? 190.f : power < 0.45f ? -70.f : 130.f;   // hard shots carry topspin (they dip into the court), soft ones are sliced
-    float tmul = 1;
-    if (!smash && shot == 1) { tz = -Side(p.team) * (HL - 0.7f - frand(0, 1.3f)); spd = 13; tmul = 1.12f; spin = 80; }       // LOB: high and deep, over a player who has come in
-    else if (!smash && shot == 2) { tz = -Side(p.team) * frand(2.4f, 4.2f); spd = 10; spin = -150; }                           // DROP: backspin, short and soft, drags the other player forward
-    else if (!smash && shot == 3) { tz = -Side(p.team) * (HL - 1.7f - frand(0, 1.5f)); tx = Clamp(tx, -wl * 0.7f, wl * 0.7f); spd = 14.5f; tmul = 1.05f; spin = -210; }   // SLICE: low, slow, always in: it takes the pace out of the rally
-    if (!smash && ai && shot == 0 && frand(0, 1) < AI_ERR[level]) tz = -Side(p.team) * (HL + frand(0.8f, 2.6f));   // the bot's mistake: it hits long
-    if (!smash && shot == 0 && fat < 0.8f && frand(0, 1) < 0.5f * (1.f - fat / 0.8f) + 0.1f) { tz = -Side(p.team) * (HL + frand(0.8f, 2.4f)); if (!aiP) { call = "TIRED ARMS: IT GOES LONG!"; callT = 1.2f; } }   // a worn-out player's drive sails long
-    if (!ai && level < 2 && !smash && !Pvp()) { float m = level == 0 ? 0.6f : 0.25f; if (fabsf(tz) > HL - m) tz = copysignf(HL - m, tz); tx = Clamp(tx, -wl + m, wl - m); }   // a person's ball stays in
-    if (!smash) {   // the target ring pulls a good shot into it (people: a lot on EASY, a little on HARD; the bots only now and then)
-      const Tgt& T = tgt[1 - p.team]; float as = aiP ? 0.f : (level == 0 ? 1.8f : level == 1 ? 1.2f : 0.6f);
-      if (aiP && level > 0 && frand(0, 1) < (level == 1 ? 0.06f : 0.12f)) as = 99.f;
-      if (hypotf(tx - T.p.x, tz - T.p.z) < as) { tx = T.p.x + frand(-0.2f, 0.2f); tz = T.p.z + frand(-0.2f, 0.2f); }
-    }
-    if (const Pl* rq = Opp(p.team)) {   // what this shot does to the player who has to return it
-      float nn = NetNess(*rq), rs = Stam(*rq); std::string tag; bool good2 = false;
-      if (smash) {}
-      else if (shot == 0) { if (rs < 0.4f) { cReach = 0.7f; cRet = 0.6f; tag = "DRIVE! They are tired"; good2 = true; } else if (nn > 0.55f) { cReach = 1.2f; tag = "BAD DRIVE: the net man blocks it"; } else if (fabsf(rq->pos.x) > 2.6f) { cReach = 0.8f; cRet = 0.8f; tag = "DRIVE! They are out wide"; good2 = true; } }
-      else if (shot == 1) { if (nn > 0.5f) { cReach = 0.5f; cRet = 0.4f; tag = "GREAT LOB over the net man!"; good2 = true; } else if (nn < 0.3f) { cSmash = true; cReach = 1.25f; tag = "BAD LOB: they will smash it"; } }
-      else if (shot == 2) { if (nn < 0.3f) { cReach = 0.6f; cRet = 0.5f; Stam(*rq) = fmaxf(0.f, rs - 0.05f); tag = "GREAT DROP! They are deep"; good2 = true; } else if (nn > 0.55f) { cVolley = true; cReach = 1.3f; tag = "BAD DROP: volley winner"; } }
-      else if (shot == 3) { cNoPower = true; tag = "SLICE: safe, no pace for them"; good2 = true; }
-      if (!tag.empty()) { call = (good2 ? "GOOD: " : "MISTAKE: ") + tag; callT = 1.5f; }
-    }
-    Launch(bp, { tx, 0, tz }, spd, tmul); smashLive = smash; fireLive = fire;
-    static const float HVK[4] = { 1.f, 0.5f, 0.6f, 0.25f };   // the aggressive shots charge POWER, the safe ones hardly do
-    if (fire) hv = 0; else if (good) hv = fminf(1.f, hv + (power > 0.8f ? 0.26f : 0.16f) * HVK[shot & 3]);   // good hits charge the POWER meter
-    int kmh = (int)(spd * 3.6f * 1.1f); radar = shot == 1 && !smash ? "LOB" : shot == 2 && !smash ? "DROP SHOT" : shot == 3 && !smash ? "SLICE" : I(kmh) + " km/h"; radarT = 1.6f;
-    Sfx(smash ? "smash" : "pok"); Shake(smash ? 10 : 2); if (!smash) fx.Burst(bp, 12, WHITE, 3, 0.5f, 0.05f, 2);
-    if (smash) SmashShot(p, fire, volleyLive); else if (good && power > 0.8f) { call = "💥 POWER SHOT!"; callT = 1; }
-    if (fire) { call = "🔥 FIREBALL!"; callT = 1.4f; Sfx("boom"); } else if (hv >= 1.f && !aiP) { call = "🔥 POWER READY!"; callT = 1.3f; }
+    depth += sgn * dev * 1.1f * DEPK[shot];                                                                                      // early: short, late: long
+    if (shot == 0 || shot == 1 || shot == 4) depth += fmaxf(0.f, power - 0.85f) * 9.f * ek * (gr == 3 ? 0.2f : 1.f);           // overhit: long, unless it's perfect
+    if (shot == 0) depth += (1 - fat) * 2.f * power;                                                                             // tired arms: a hard drive carries
+    static const float QS[4] = { 0.75f, 0.9f, 1.0f, 1.08f }; spd *= QS[gr] * (0.9f + 0.1f * fat);                              // a clean hit is a fast one
+    spin = sp; bool net = depth < 0.6f || (tau < 0 && e > 1.f && shot != 1);   // way too early: the racket face is still closing, the ball goes into the net (a lob still gets up)
+    Launch(bp, { tx, 0, -Side(p.team) * fmaxf(depth, 0.6f) }, spd, tmul);
+    if (net) { float t0 = fabsf(bp.z) / fmaxf(1.f, fabsf(bv.z)); bv.y = (0.45f - bp.y + 0.5f * G * t0 * t0) / t0; }   // so short it never gets over the net
+    smashLive = shot == 4; fireLive = false;
+    if (g_dbg == 39 || g_dbg == 21) fprintf(stderr, "TENNIS hit team %d shot %d grade %d tau %.2f pow %.2f depth %.1f x %.1f stretch %d oh %d%c", p.team, shot, gr, tau, power, depth, tx, stretch ? 1 : 0, oh ? 1 : 0, 10);   // debug: every hit
+    int slot = p.pid >= 0 ? p.pid : N(); gradeOf[slot] = gr; gradeT[slot] = 1.8f; tauOf[slot] = tau;
+    static const char* SN[5] = { "DRIVE", "LOB", "DROP", "SLICE", "SMASH" };
+    int kmh = (int)(spd * 3.6f * 1.1f); radar = shot == 0 || shot == 4 ? I(kmh) + " km/h" : SN[shot]; radarT = 1.6f;
+    if (!aiP) { call = std::string(gr == 3 ? "PERFECT " : gr == 2 ? "GOOD " : gr == 1 ? (tau < 0 ? "EARLY " : "LATE ") : (tau < 0 ? "WAY TOO EARLY " : "WAY TOO LATE ")) + SN[shot] + (stretch ? " · STRETCH" : ""); callT = 1.2f; }
+    if (shot == 3) cNoPower = true;
+    Sfx(shot == 4 ? "smash" : "pok"); Shake(shot == 4 ? 10 : 2); if (shot != 4) fx.Burst(bp, 12, WHITE, 3, 0.5f, 0.05f, 2);
+    if (shot == 4) SmashShot(p, false, false);
     p.sw = 1; p.swDir = bp.x > p.pos.x ? 1.f : -1.f;
     if (rally == 8) Sfx("cheer");
-    Predict(); hitDue = time + hitAt; recv = Receiver();
+    pend.on = false; Predict(); hitDue = time + hitAt; recv = Receiver();
   }
+  // the bots aim for the open court, inside the lines by a margin that shrinks with the level
+  float AiAim(const Pl& me) { float wl = Doubles() ? DW : HW; return Clamp(tgt[1 - me.team].p.x / (wl - 0.35f), -1.f, 1.f) * (level == 0 ? 0.55f : level == 1 ? 0.7f : 0.82f); }
+  // a flick: serve, or lock in this shot for the coming ball (it is played the moment the ball reaches the racket)
   void Swing(int pid, float power, float aim = NAN, int shot = 0) {
     for (size_t i = 0; i < on.size(); i++) {
       Pl& p = on[i]; if (p.pid != pid || p.cool > 0) continue;
       float aimW = std::isnan(aim) ? P(pid).stick.x : (p.team == 0 ? -aim : aim);   // a flick's "right" is the player's right on screen
-      p.cool = 0.3f; p.sw = 1; Sfx("swish");
-      if (phase == "serve" && (int)i == server && tossT < 0) { tossT = 0; servePow = power; serveAim = aimW; return; }
-      if (phase != "rally" || !live || (int)i != recv) return;
-      if (smashLive) { call = "TOO FAST!"; callT = 0.8f; return; }   // a smash can't be returned
-      // generous: anywhere near the ball counts; closer to the ideal moment = better shot
-      Vector3 rk = RacketPt(p); float d = Vector3Distance(rk, bp);
-      if (d < Reach() * RM(p.team) * Fat(Stam(p)) * cReach && bp.z * Side(p.team) > -0.5f) { Hit((int)i, power, aimW, d < Good() * RM(p.team), shot); if (d < (level == 0 ? 2.2f : 1.3f)) { call = "PERFECT!"; callT = 0.8f; } return; }
-      if (!smashLive) { qPid = pid; qT = 2.0f; qPow = power; qAim = aimW; qShot = shot; if (callT > 0 && call == "WAIT FOR IT…") callT = 0; return; }   // flick as soon as you see the ball coming: the swing is held and goes the moment it's in reach
-      call = "WAIT FOR IT…"; callT = 0.6f;
+      if (phase == "serve" && (int)i == server && tossT < 0) { p.cool = 0.3f; p.sw = 1; Sfx("swish"); tossT = 0; servePow = power; serveAim = aimW; return; }
+      if (phase != "rally" || !live || (int)i != recv || pend.on) return;
+      float tau = (time - LAT) - hitDue;
+      if (tau < -T_EARLY) { call = "WAIT FOR IT…"; callT = 0.6f; p.cool = 0.12f; return; }   // far too early: not a swing yet
+      p.cool = 0.3f;
+      if (tau > T_LATE) { p.sw = 1; Sfx("swish"); call = "TOO LATE!"; callT = 0.9f; recv = -1; return; }   // the ball is already past you
+      pend.on = true; pend.i = (int)i; pend.at = tau < 0 ? hitDue : time; pend.tau = tau; pend.pow = power; pend.aim = aimW; pend.shot = shot;
+      if (tau >= 0) DoPend();
+      return;
     }
+  }
+  void DoPend() {   // the racket meets the ball, if it can get to it
+    if (!pend.on) return; pend.on = false; int i = pend.i; if (i < 0 || i >= (int)on.size() || i != recv) return;
+    Pl& p = on[i]; Vector3 rk = RacketPt(p); float d = hypotf(rk.x - bp.x, rk.z - bp.z), R = REACH_H[level] * RM(p.team) * Fat(Stam(p));
+    if (g_dbg == 39 || g_dbg == 21) fprintf(stderr, "TENNIS reach team %d d %.2f R %.2f ball %.1f %.1f %.1f pos %.1f %.1f hitPt %.1f %.1f%c", p.team, d, R, bp.x, bp.y, bp.z, p.pos.x, p.pos.z, hitPt.x, hitPt.z, 10);   // debug
+    if (d > R + 0.9f || bp.z * Side(p.team) < -0.5f) { bool ai = p.pid < 0 || P(p.pid).bot; if (!ai) { call = "CAN'T REACH IT!"; callT = 1.0f; } recv = -1; return; }
+    Hit(i, pend.pow, pend.aim, pend.tau, pend.shot, d > R);
   }
   float servePow = 0.7f, serveAim = 0;
   void Act(int p, const std::string& k, int n, float pw) override {
@@ -331,6 +353,7 @@ struct Tennis : Classic {
   // every player's phone shows the court live: where everyone is, the ball, and the ring that closes on their racket
   float tnT = 0; int qPid = -1, qShot = 0; float qT = 0, qPow = 0.6f, qAim = 0;
   void SendTn() {
+    NewTargets();
     for (size_t i = 0; i < on.size(); i++) {
       Pl& me = on[i]; if (me.pid < 0 || P(me.pid).bot) continue;
       int T = me.team; auto SX = [&](float x) { return T == 0 ? -x : x; }; auto SD = [&](float z) { return T == 0 ? z + HL : HL - z; };
@@ -340,7 +363,8 @@ struct Tennis : Classic {
       const Pl* oq = Opp(T); char ad = 's'; std::string am = "They are set: SLICE stays safe, DRIVE pushes them";
       if (oq) { float nn = NetNess(*oq); if (nn > 0.5f) { ad = 'l'; am = "They are at the NET: LOB over them!"; } else if (nn < 0.28f) { ad = 'p'; am = "They are deep: a DROP shot makes them run!"; } if (Stam(*oq) < 0.4f && ad != 'l') { ad = 'd'; am = "They are TIRED: DRIVE it hard!"; } }
       const Vector3 &ta = tgt[1 - T].p, &tb = tgt[T].p;
-      char b[1100]; snprintf(b, sizeof b, "{\"t\":\"tn\",\"ph\":\"%s\",\"live\":%d,\"b\":[%.2f,%.2f,%.2f],\"k\":%.2f,\"z\":%d,\"r\":%d,\"sv\":%d,\"pl\":[%s],\"lv\":%d,\"sa\":%.2f,\"hv\":%.2f,\"os\":%.2f,\"tg\":[[%.2f,%.2f],[%.2f,%.2f]],\"fl\":%d,\"ad\":\"%c\",\"am\":%s,\"msg\":%s}", phase.c_str(), showBall ? 1 : 0, SX(bp.x), SD(bp.z), bp.y, Clamp((d - 1) / 9, 0, 1), d < Good() * ft ? 2 : d < Reach() * ft ? 1 : 0, rm ? 1 : 0, phase == "serve" && (int)i == server ? 1 : 0, pl.c_str(), level, Stam(me), Heat(me), os, SX(ta.x), SD(ta.z), SX(tb.x), SD(tb.z), fireLive ? 1 : 0, ad, kit::Q(am).c_str(), kit::Q(phase == "end" ? endMsg : call).c_str());
+      float due = rm && !pend.on ? hitDue - time : 9.f; int mg = gradeT[me.pid] > 0 ? gradeOf[me.pid] : -1; (void)d; (void)ft;   // due: seconds until the ball reaches my racket (the ring closes then)
+      char b[1200]; snprintf(b, sizeof b, "{\"t\":\"tn\",\"ph\":\"%s\",\"live\":%d,\"b\":[%.2f,%.2f,%.2f],\"k\":%.2f,\"z\":%d,\"due\":%.3f,\"tw\":[%.3f,%.3f,%.3f],\"ov\":%d,\"tq\":%d,\"tt\":%.2f,\"r\":%d,\"sv\":%d,\"pl\":[%s],\"lv\":%d,\"sa\":%.2f,\"hv\":%.2f,\"os\":%.2f,\"tg\":[[%.2f,%.2f],[%.2f,%.2f]],\"fl\":%d,\"ad\":\"%c\",\"am\":%s,\"msg\":%s}", phase.c_str(), showBall ? 1 : 0, SX(bp.x), SD(bp.z), bp.y, Clamp(due / 1.2f, 0, 1), fabsf(due) < TW_GOOD[level] ? 2 : fabsf(due) < TW_OK[level] ? 1 : 0, due, TW_PERF[level], TW_GOOD[level], TW_OK[level], rm && overhead ? 1 : 0, mg, mg >= 0 ? tauOf[me.pid] : 0.f, rm ? 1 : 0, phase == "serve" && (int)i == server ? 1 : 0, pl.c_str(), level, Stam(me), mg >= 0 ? (mg + 1) / 4.f : 0.f, os, SX(ta.x), SD(ta.z), SX(tb.x), SD(tb.z), 0, ad, kit::Q(am).c_str(), kit::Q(phase == "end" ? endMsg : call).c_str());
       Send(me.pid, b);
     }
   }
@@ -352,11 +376,11 @@ struct Tennis : Classic {
   void Point(int team, const std::string& why) {
     if (phase == "point") return;
     sinceVar++; std::string pre = Prefix(why);
-    bool big = level < 2 && (why.find("ACE") != std::string::npos || why.find("SMASH") != std::string::npos || why.find("FIREBALL") != std::string::npos || why.find("BULLSEYE") != std::string::npos || why.find("VOLLEY") != std::string::npos);   // an ace, a smash, a fireball or a bullseye count double
+    bool big = false;   // every point is one point (the old double-point bonuses made big shots feel like luck)
     fanCheer = big || rally >= 6 ? 1.f : 0.55f; if (rally >= 10) waveT = 5;   // a long rally gets a standing wave
     played++; pts[team] += big ? 2 : 1; ptTeam = team; phase = "point"; t = 2.6f; live = false; call = why + (big ? "  +2" : ""); callT = 2.2f; Sfx(why.find("ACE") != std::string::npos ? "cheer" : "applause");
     for (auto& q : on) { float& hv = Heat(q); if (q.team == team) hv = fminf(1.f, hv + 0.2f); else hv *= 0.5f; }
-    if (g_dbg == 39) fprintf(stderr, "TENNIS point to team %d (%s) pts %d-%d games %d-%d rally %d level %d%c", team, why.c_str(), pts[0], pts[1], games[0], games[1], rally, level, 10);   // debug: log every point
+    if (g_dbg == 39 || g_dbg == 21) fprintf(stderr, "TENNIS point to team %d (%s) pts %d-%d games %d-%d rally %d level %d%c", team, why.c_str(), pts[0], pts[1], games[0], games[1], rally, level, 10);   // debug: log every point
     int a = pts[team], b = pts[1 - team];
     if (timeUp && a > b) { games[team] = std::max(games[team], games[1 - team] + 1); pts[0] = pts[1] = 0; EndMatch(team, pre); return; }   // overtime: the first to lead wins
     if (Quick() ? a >= PointsToWin() : (a >= 4 && a - b >= 2)) {
@@ -380,6 +404,7 @@ struct Tennis : Classic {
       waveT -= dt; if ((phase == "intro" || phase == "end") && waveT < -4) waveT = 7;
       waveK += ((waveT > 0 ? 1.f : 0.f) - waveK) * fminf(1.f, dt * 1.5f); waveAt += dt * 1.9f; }
     tnT -= dt; if (tnT <= 0) { tnT = 0.033f; SendTn(); }   // 30 times a second: the court on the phone moves smoothly
+    for (auto& g : gradeT) g -= dt;
     talkT -= dt; judgeT -= dt; squeakT -= dt; spinA += spinR * dt; squash = fmaxf(0, squash - dt * 9);
     for (auto& m : marks) m.life -= dt;
     for (int i = 0; i < N(); i++) if (!P(i).bot && P(i).a && !P(i).pa) Swing(i, 0.65f);
@@ -438,8 +463,8 @@ struct Tennis : Classic {
       tossT += dt; bp = { s.pos.x + 0.3f, 1.2f + 6.0f * tossT - 0.5f * G * tossT * tossT * 1.0f, s.pos.z }; live = false;
       if (tossT >= 0.55f) {  // hit at the top of the toss
         float sx = s.pos.x > 0 ? -1.f : 1.f;
-        Vector3 target = { sx * frand(0.6f, HW - 0.5f) * 0.9f + serveAim * 0.6f, 0, -Side(s.team) * frand(SVC - 2.2f, SVC - 0.5f) };
-        target.x = Clamp(target.x, -HW + 0.3f, HW - 0.3f); if (target.x * sx < 0.2f) target.x = sx * 0.6f;
+        float u = Clamp(0.5f + 0.5f * serveAim * sx, 0.f, 1.f);   // the serve goes where it was flicked (toward the side line = wide, toward the middle = down the T), as deep as its power
+        Vector3 target = { sx * Lerp(0.35f, HW - 0.3f, u), 0, -Side(s.team) * Lerp(SVC - 3.0f, SVC - 0.3f, Clamp(servePow, 0.f, 1.f)) };
         bp.y = 2.7f; lastHitTeam = s.team; float spd = 20 + servePow * 11; spin = 70 + servePow * 60; Launch(bp, target, spd);
         radar = I((int)(spd * 3.6f * 1.15f)) + " km/h"; radarT = 1.6f; Sfx("smash"); s.sw = 1; phase = "rally"; Predict(); hitDue = time + hitAt; recv = Receiver();
       }
@@ -463,20 +488,15 @@ struct Tennis : Classic {
             if (m <= 0 && m > -0.07f && sinceVar >= 2 && frand(0, 1) < 0.45f) { StartVar(true, -m, alongX); return; }
           }
           if (bounces == 1 && (!onRecvSide || fabsf(bp.x) > w + 0.05f || fabsf(bp.z) > HL + 0.05f)) { live = false; Point(1 - lastHitTeam, "OUT!"); return; }
-          if (bounces == 1 && !smashLive) { const Tgt& T = tgt[1 - lastHitTeam]; if (hypotf(bp.x - T.p.x, bp.z - T.p.z) < 0.95f) { live = false; fx.Burst(Vector3{ T.p.x, 0.3f, T.p.z }, 40, Hex(0xffd43b), 6, 0.9f, 0.15f, 3); Point(lastHitTeam, "BULLSEYE! 🎯"); return; } }   // the ball lands in the ring
           if (bounces >= 2) { live = false; Point(lastHitTeam, smashLive ? (fireLive ? "FIREBALL!" : volleyLive ? "VOLLEY WINNER!" : "SMASH WINNER!") : rally == 0 ? "ACE! 🎾" : "WINNER!"); return; }
         }
       }
       trail.push_back(bp); if (trail.size() > 16) trail.erase(trail.begin());
       if (fireLive) fx.Puff(bp, Hex(0xff7b1a, 200), 0.18f, 0.35f);   // the fireball burns
-      if (qT > 0) {
-        qT -= dt;
-        if (recv >= 0 && on[recv].pid == qPid) { Vector3 rk = RacketPt(on[recv]); float d = Vector3Distance(rk, bp); if (d < (Pvp() ? 3.6f : level == 0 ? 5.0f : level == 1 ? 3.6f : 3.0f) * cReach && bp.z * Side(on[recv].team) > -0.5f) { qT = 0; Hit(recv, qPow, qAim, true, qShot); } }
-        else qT = 0;
-      }
-      // the AI (bots + the practice machine) hits on time, most of the time
-      if (recv >= 0) { Pl& r = on[recv]; bool ai = r.pid < 0 || P(r.pid).bot || g_dbg == 21 || g_dbg == 22; /* 21 = debug autoplay */ Vector3 rk = RacketPt(r);
-        if (ai && !smashLive && Vector3Distance(rk, bp) < AI_REACH[level] * Fat(Stam(r)) * cReach && bounces == 1) { if (frand(0, 1) < (AI_RET[level] + (r.pid < 0 ? 0.05f : 0.f)) * (0.7f + 0.3f * Fat(Stam(r))) * cRet) Hit(recv, level == 0 ? frand(0.3f, 0.6f) : level == 1 ? frand(0.4f, 0.8f) : frand(0.45f, 0.9f), frand(-0.8f, 0.8f), true, AiShot(r)); else { recv = -1; } } }
+      if (pend.on && time >= pend.at) DoPend();
+      if (recv >= 0 && !pend.on && time >= hitDue) { Pl& r = on[recv]; bool ai = r.pid < 0 || P(r.pid).bot || g_dbg == 21 || g_dbg == 22; /* 21 = debug autoplay */
+        if (ai) { float pw = level == 0 ? frand(0.3f, 0.6f) : level == 1 ? frand(0.4f, 0.8f) : frand(0.5f, 0.88f);
+          pend.on = true; pend.i = recv; pend.at = time; pend.tau = Clamp(Gauss() * AI_SIG[level], -0.45f, 0.25f); pend.pow = pw; pend.aim = AiAim(r); pend.shot = AiShot(r); DoPend(); } }
       if (fabsf(bp.z) > HL + 9 || fabsf(bp.x) > 14) { live = false; Point(bounces >= 1 ? lastHitTeam : 1 - lastHitTeam, bounces >= 1 ? (smashLive ? (fireLive ? "FIREBALL!" : volleyLive ? "VOLLEY WINNER!" : "SMASH WINNER!") : "WINNER!") : "OUT!"); }
     }
   }
@@ -746,11 +766,11 @@ struct Tennis : Classic {
       Text(800, 136, 20, Hex(timeUp || left < 20 ? 0xff8787 : 0xdfe4f2), tb, 0, TS_HEAVY | TS_PLAIN);
     }
     for (auto& p : on) if (p.pid >= 0) { Vector2 s = GetWorldToScreen({ p.pos.x, 2.2f, p.pos.z }, cam); if (s.y < 150 && s.x > 480 && s.x < 1120) continue; Text(s.x, s.y - 4, 23, P(p.pid).color, P(p.pid).name, 0, TS_HEAVY | TS_SHADOW);
-      float sm = Stam(p), hv = Heat(p); Color bc = sm > 0.5f ? Hex(0x51cf66) : sm > 0.25f ? Hex(0xffd43b) : Hex(0xff4d6d), bg = Color{ 8, 14, 36, 200 };   // stamina (green > yellow > red) and the POWER meter
+      float sm = Stam(p); Color bc = sm > 0.5f ? Hex(0x51cf66) : sm > 0.25f ? Hex(0xffd43b) : Hex(0xff4d6d), bg = Color{ 8, 14, 36, 200 };   // stamina (green > yellow > red)
       RRect(s.x - 31, s.y + 13, 62, 9, 4.5f, bg, bg, BLANK, 0); RRect(s.x - 30, s.y + 14, fmaxf(7.f, 60 * sm), 7, 3.5f, bc, bc, BLANK, 0);
-      RRect(s.x - 31, s.y + 24, 62, 7, 3.5f, bg, bg, BLANK, 0); RRect(s.x - 30, s.y + 25, fmaxf(0.f, 60 * hv), 5, 2.5f, hv >= 1.f ? Hex(0xffd43b) : Hex(0xff922b), hv >= 1.f ? Hex(0xff3b1f) : Hex(0xff7b1a), BLANK, 0);
-      if (hv >= 1.f) Text(s.x + 46, s.y + 20, 22, Hex(0xff7b1a), "🔥", 0, TS_PLAIN); }
-    if ((phase == "serve" || phase == "rally" || phase == "point") && matchT < 30.f) { std::string tip = "🎯 ring = 2 points  ·  🔥 full POWER = FIREBALL  ·  LOB beats the net  ·  DROP beats deep  ·  DRIVE tires  ·  SLICE is safe"; float tw = Measure(tip, 19, TS_HEAVY | TS_PLAIN) + 40; RRect(800 - tw / 2, 858, tw, 34, 17, Color{ 8, 14, 36, 175 }, Color{ 8, 14, 36, 175 }, BLANK, 0); Text(800, 875, 19, Hex(0xe9ecff), tip, 0, TS_HEAVY | TS_PLAIN); }
+      if (gradeT[p.pid] > 0 && gradeOf[p.pid] >= 0) { int g = gradeOf[p.pid]; float tu = tauOf[p.pid]; const char* gt = g == 3 ? "PERFECT" : g == 2 ? "GOOD" : tu < 0 ? (g == 1 ? "EARLY" : "WAY EARLY") : (g == 1 ? "LATE" : "WAY LATE");   // their timing, for a moment after each hit
+        Text(s.x, s.y - 34, 24, g == 3 ? Hex(0x69db7c) : g == 2 ? Hex(0xffe066) : Hex(0xff922b), gt, 0, TS_HEAVY | TS_SHADOW); } }
+    if ((phase == "serve" || phase == "rally" || phase == "point") && matchT < 30.f) { std::string tip = "Flick when the ring closes: EARLY pulls left, LATE pushes right  ·  harder = deeper  ·  short lobs get SMASHED"; float tw = Measure(tip, 19, TS_HEAVY | TS_PLAIN) + 40; RRect(800 - tw / 2, 858, tw, 34, 17, Color{ 8, 14, 36, 175 }, Color{ 8, 14, 36, 175 }, BLANK, 0); Text(800, 875, 19, Hex(0xe9ecff), tip, 0, TS_HEAVY | TS_PLAIN); }
     if (phase == "serve" && server >= 0 && tossT < 0) { Pl& s = on[server]; Vector2 sp = GetWorldToScreen({ s.pos.x, 2.7f, s.pos.z }, cam); if (camShot == 1) sp = { 800, 760 }; /* the close-up: under the server, clear of the umpire's caption */ Text(sp.x, sp.y, 26, Hex(0xffe066), s.pid >= 0 && !P(s.pid).bot ? "SWING TO SERVE!" : "serving…", 0, TS_DISPLAY | TS_SHADOW); }
     if (talkT > 0 && !talk.empty()) {   // who is talking: a bubble over their head
       Vector3 hp = talker == 0 ? Vector3{ -DW - 1.6f, 4.25f, 0 } : Vector3Add(JudgePos(talker - 1), { 0, 2.05f, 0 });

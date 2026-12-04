@@ -462,7 +462,7 @@ struct Hockey : Classic {
     for (int i = 0; i < N(); i++) Layout(i, TouchLayout("hockey", 600.f / 1100.f, "drag", "", "Your finger is your mallet: put it down and push the puck into their goal!", m[i].team));
     pause = 0.6f; px = 800 + (rand() % 2 ? 150.f : -150.f);
   }
-  float snapT = 0;
+  float snapT = 0, dbgMouth = 0, dbgT = 0;
   // the table top is drawn once into a texture: air-hockey holes, the red and blue halves, goal creases, the centre circle and face-off dots
   void BuildTable() {
     if (tabTex.id) return;
@@ -511,6 +511,7 @@ struct Hockey : Classic {
   }
   void DebugShot(int k) override { if (k == cine::GOAL) GoalShot(0); else if (k == cine::WIN) { score[0]++; WinShotH(); score[0]--; } }
   void Goal(int tm) {
+    if (g_dbg == 94) { fprintf(stderr, "AH GOAL for team %d px %.0f py %.0f%c", tm, px, py, 10); dbgMouth = 0; }
     score[tm]++; if (last >= 0 && m[last].team == tm) m[last].goals++;
     flash = 1; flashSide = tm == 0 ? 1 : -1; flashCol = tm == 0 ? Hex(0xff6b6b) : Hex(0x4dabf7);
     Sfx("ahGoal"); Sfx("cheer"); Shake(10);
@@ -573,7 +574,15 @@ struct Hockey : Classic {
       float dx = m[j].x - m[i].x, dy = m[j].y - m[i].y, d = hypotf(dx, dy);
       if (d < MR * 2 && d > 0.01f) { float o = (MR * 2 - d) / 2; m[i].x -= dx / d * o; m[i].y -= dy / d * o; m[j].x += dx / d * o; m[j].y += dy / d * o; }
     }
+    if (g_dbg >= 1550 && g_dbg < 1590) {   // debug: test shot k at the left goal (offset from the centre line, speed, angle), the defenders moved out of the way
+      int k = g_dbg - 1550; g_dbg = 94; static const float OFF[10] = { 0, 50, 85, 98, 105, 112, 118, 125, 135, 150 };
+      float off = OFF[k % 10], sp = (k / 10) % 2 ? 1200.f : 260.f, ang = k >= 20 ? 0.35f : 0.f;
+      for (auto& q : m) if (q.team == 0) { q.x = 700; q.y = TOP + MR; q.vx = q.vy = 0; }
+      px = 560; py = CY + off - (k >= 20 ? 310 * tanf(ang) : 0); pvx = -sp * cosf(ang); pvy = sp * sinf(ang); pspin = 0; pause = 0; dbgMouth = 0; dbgT = 0;
+      fprintf(stderr, "AH shot %d off %.0f speed %.0f angle %.2f%c", k, off, sp, ang, 10);
+    }
     if (pause > 0) return;
+    if (g_dbg == 94) { dbgT += dt; if (dbgMouth > 0 && (dbgMouth += dt) > 0.6f) { fprintf(stderr, "AH stuck in the mouth px %.0f py %.0f v %.0f,%.0f%c", px, py, pvx, pvy, 10); dbgMouth = -1; } }
     const int SUB = 8; float h = dt / SUB;
     // a rail: a bounce that keeps ~90% of the speed, and rubbing along it trades puck spin for sideways speed
     auto Rail = [&](float nx, float ny) {
@@ -594,9 +603,23 @@ struct Hockey : Classic {
       if (!nearGoal && px < L + PR + 10) pvx += nd; if (!nearGoal && px > R - PR - 10) pvx -= nd;
       if (py < TOP + PR) { py = TOP + PR; Rail(0, 1); if (sndT <= 0 && hypotf(pvx, pvy) > 150) { Sfx("ahWall"); sndT = 0.06f; } }
       if (py > BOT - PR) { py = BOT - PR; Rail(0, -1); if (sndT <= 0 && hypotf(pvx, pvy) > 150) { Sfx("ahWall"); sndT = 0.06f; } }
-      bool inGoal = fabsf(py - CY) < GH - PR * 0.3f;
-      if (px < L + PR) { if (inGoal) { if (px < L - PR) { Goal(1); break; } } else { px = L + PR; Rail(1, 0); if (sndT <= 0 && hypotf(pvx, pvy) > 150) { Sfx("ahWall"); sndT = 0.06f; } } }
-      if (px > R - PR) { if (inGoal) { if (px > R + PR) { Goal(0); break; } } else { px = R - PR; Rail(-1, 0); if (sndT <= 0 && hypotf(pvx, pvy) > 150) { Sfx("ahWall"); sndT = 0.06f; } } }
+      if (g_dbg == 94) { bool mouth = (px < L + PR || px > R - PR) && fabsf(py - CY) < GH; if (mouth && dbgMouth == 0) { dbgMouth = 0.0001f; fprintf(stderr, "AH mouth px %.0f py %.0f (off %.0f) v %.0f,%.0f%c", px, py, py - CY, pvx, pvy, 10); } if (!mouth && dbgMouth > 0) { fprintf(stderr, "AH left the mouth px %.0f py %.0f v %.0f,%.0f%c", px, py, pvx, pvy, 10); dbgMouth = 0; } }
+      // the goal: a puck whose centre is inside the slot scores the moment its centre crosses the goal line; the slot's edges are round posts (a puck that clips one is
+      // deflected off it, often in), the rest of the end is rail. (It used to need the whole puck past the line and a flat wall 8 units inside the slot sent edge shots back.)
+      bool scored = false; float off = fabsf(py - CY);
+      for (int sd = 0; sd < 2 && !scored; sd++) {
+        float gx = sd ? R : L, nx = sd ? -1.f : 1.f; if (sd ? px <= R - PR : px >= L + PR) continue;
+        float ahead = (px - gx) * nx;   // > 0: still on the table side of the goal line
+        if (off < GH) { if (ahead <= 0) { Goal(sd ? 0 : 1); scored = true; } continue; }
+        if (off < GH + PR) {
+          if (ahead < 0) { Goal(sd ? 0 : 1); scored = true; continue; }
+          float pyp = CY + copysignf(GH, py - CY), dx = px - gx, dy = py - pyp, dd = hypotf(dx, dy);
+          if (dd < PR && dd > 0.01f) { float ux = dx / dd, uy = dy / dd; px = gx + ux * PR; py = pyp + uy * PR; Rail(ux, uy); if (sndT <= 0 && hypotf(pvx, pvy) > 150) { Sfx("ahWall"); sndT = 0.06f; } }
+          continue;
+        }
+        px = gx + nx * PR; Rail(nx, 0); if (sndT <= 0 && hypotf(pvx, pvy) > 150) { Sfx("ahWall"); sndT = 0.06f; }
+      }
+      if (scored) break;
       for (int i = 0; i < N(); i++) {
         M& q = m[i]; float dx = px - q.x, dy = py - q.y, d = hypotf(dx, dy);
         if (d < MR + PR && d > 0.01f) {

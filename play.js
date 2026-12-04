@@ -465,13 +465,20 @@
     if (n.length === TM.objs.length && n.every((o, i) => o.k === TM.objs[i].k)) n.forEach((o, i) => { o.dx = TM.objs[i].dx; o.dy = TM.objs[i].dy; });
     n.forEach(o => { if (o.dx === undefined) { o.dx = o.x; o.dy = o.y; } });
     TM.objs = n;
-    if (m.i !== undefined && m.i !== TM.info) { if (TM.L.trail && TM.info.split('·')[0] !== m.i.split('·')[0]) TM.tr = {}; TM.info = m.i; const e = document.getElementById('tInfo'); if (e) e.textContent = noEmo(m.i); }
+    if (m.i !== undefined && m.i !== TM.info) { if (TM.L.trail && TM.info.split('·')[0] !== m.i.split('·')[0]) TM.tr = {}; TM.info = m.i; const e = document.getElementById('tInfo'); if (e) e.textContent = noEmo(m.i);
+      const gm = /^YOU (\d+) - (\d+) THEM/.exec(m.i); if (gm) { const a = +gm[1], b = +gm[2]; if (TM.sc && (a > TM.sc[0] || b > TM.sc[1])) goalFx(a > TM.sc[0], a, b); TM.sc = [a, b]; } }
     if (TM.L.trail) n.forEach(o => { if (o.k < 1 || o.k > 3) return; const tr = TM.tr[o.c] || (TM.tr[o.c] = []), l = tr[tr.length - 1]; if (l && Math.hypot(l[0] - o.x, l[1] - o.y) > 0.08) tr.length = 0; if (!l || Math.hypot(l[0] - o.x, l[1] - o.y) > 0.002) tr.push([o.x, o.y]); });
     // "go" mode: arrived at the spot you tapped → stop
     if (TM.L.mode === 'go' && TM.fing && !TM.down) { const me = n.find(o => o.k === 1); if (me && Math.hypot(me.x - TM.fing.x, (me.y - TM.fing.y) / TM.L.aspect) < 0.012) { TM.touching = false; TM.fing = null; flush(true); } }
   }
+  // a score change on a "YOU a - b THEM" map (air hockey): a big flash over the table and a buzz, so a goal never goes unnoticed on the phone
+  function goalFx(mine, a, b) {
+    const tw = document.getElementById('tw'); if (!tw) return; let e = tw.querySelector('.goalFx'); if (!e) { e = document.createElement('div'); e.className = 'goalFx'; tw.appendChild(e); }
+    e.classList.toggle('bad', !mine); e.innerHTML = `<b>${mine ? 'GOAL!' : 'THEY SCORED'}</b><small>YOU ${a} - ${b} THEM</small>`;
+    e.classList.remove('show'); void e.offsetWidth; e.classList.add('show'); clearTimeout(goalFx.t); goalFx.t = setTimeout(() => e.classList.remove('show'), 1500); navigator.vibrate?.(mine ? [70, 50, 140] : [260]);   // timed in JS: a reduced-motion phone (animations cut to 1 ms) still sees it
+  }
   function renderTouch(L) {
-    TM.on = true; TM.L = L; TM.objs = []; TM.fing = null; TM.touching = false; TM.down = false; TM.info = ''; TM.tr = {}; TM.t0 = 0; TM.paint = null; TM.stk = null;
+    TM.sc = null; TM.on = true; TM.L = L; TM.objs = []; TM.fing = null; TM.touching = false; TM.down = false; TM.info = ''; TM.tr = {}; TM.t0 = 0; TM.paint = null; TM.stk = null;
     if (L.mode === 'go') return renderStick(L);
     TM.fill = L.mode === 'aim' && !L.btn && !L.btn2; TM.rk = TM.fill ? 1.9 : 1;
     stage.innerHTML = `<div class="touchC ${L.btn || L.btn2 ? '' : 'full'}"><div class="touchInfo" id="tInfo"></div><div class="touchWrap" id="tw" style="--asp:${+L.aspect || 1.9}"><canvas id="tcv"></canvas></div>
@@ -588,7 +595,8 @@
     const age = Math.min(0.12, (performance.now() - (TM.snapAt || 0)) / 1000 + 0.035);
     const objs = TM.objs; objs.forEach(o => {
       if (o.vx || o.vy) { const asp = +L.aspect || 1, rx = o.r, ry = o.r * asp; let x = o.x + o.vx * age, y = o.y + o.vy * age;
-        if (x < rx) x = 2 * rx - x; if (x > 1 - rx) x = 2 * (1 - rx) - x; if (y < ry) y = 2 * ry - y; if (y > 1 - ry) y = 2 * (1 - ry) - y;   // bounce off the rails
+        const slot = L.theme === 'hockey' && Math.abs(x - 0.5) < 0.2083;   // air hockey: inside the goal slot the puck slides into the goal instead of bouncing
+        if (x < rx) x = 2 * rx - x; if (x > 1 - rx) x = 2 * (1 - rx) - x; if (!slot) { if (y < ry) y = 2 * ry - y; if (y > 1 - ry) y = 2 * (1 - ry) - y; }   // bounce off the rails
         o.dx += (x - o.dx) * 0.8; o.dy += (y - o.dy) * 0.8; }
       else { o.dx += (o.x - o.dx) * 0.45; o.dy += (o.y - o.dy) * 0.45; } });
     if (L.trail) for (const c in TM.tr) { const tr = TM.tr[c]; if (tr.length < 2) continue; g.strokeStyle = c; g.lineWidth = 4 * d; g.lineJoin = g.lineCap = 'round'; g.shadowColor = c; g.shadowBlur = 10 * d; g.beginPath(); tr.forEach((q, i) => i ? g.lineTo(q[0] * W, q[1] * H) : g.moveTo(q[0] * W, q[1] * H)); g.stroke(); g.shadowBlur = 0; }
@@ -721,8 +729,8 @@
     else idle = n === 'msg' || (layout && !['lobby', 'intro', 'choice', 'pad', 'button', 'swing', 'shake', 'draw', 'bingo', 'dice', 'song', 'wires', 'curl', 'touch', 'cards', 'fight'].includes(n));
     dock.classList.toggle('hidden', !idle); document.body.classList.toggle('dockOn', idle);
   }
-  // ---------- 🎳 bowling: slide the ball, FLICK it up, curve your flick for a hook, steer it while it rolls ----------
-  // The lane is drawn on your phone; the TV streams the ball back so you can steer it. Lane units: x in metres (screen-right positive), z down the lane 0..20.
+  // ---------- 🎳 bowling: slide the ball, FLICK it up, curl the end of the flick for a hook (like a wrist turning over at the release) ----------
+  // The lane is drawn on your phone; the TV streams the ball back. Once it's thrown it's out of your hands, like a real ball. Lane units: x in metres (screen-right positive), z down the lane 0..20.
   const BW = { st: { ph: 'aim', x: 0, z: 0.3, pins: 1023, msg: '' }, raf: 0, x: 0, aimN: 0, hookN: 0, powN: 0, mode: null, steer: 0, thrown: 0, throwT: 0 };
   const BW_L = 18.3, BW_PIN = i => { let r = 0, k = i; while (k > r) { r++; k -= r; } return { x: (k - r / 2) * 0.305, z: 18.3 + r * 0.264 }; };
   // the ball's planned path: starts at x0 with a straight slope, then curves (hook) late
@@ -757,22 +765,24 @@
     const f = clamp(z, 0, 18.4) * 10, i = Math.min(Math.floor(f), 183); return bwCache.xs[i] + (bwCache.xs[i + 1] - bwCache.xs[i]) * (f - i);
   };
   if (/debug/.test(location.search)) { window.CCBW = BW; window.CCBWSIM = bwSim; }   // for the tests: compares the phone's prediction with what the TV really rolls
-  // fit a flick: initial slope + curvature from the finger's path, power from how fast it ended
+  // Fit a flick like a real release. The LINE is the direction the flick starts in; the SPIN is how far the finger TURNS by the end of it
+  // (curl the end left and the ball hooks left, as a wrist turning over puts side spin on a real ball); the POWER is how fast the flick ends.
+  // (It used to read the spin from the whole path's curvature: a quick flick almost never registered, so the only curve came from steering after the release.)
+  const BW_TURN = 26, BW_DEAD = 0.17;   // degrees of turn for a full hook; the first 17% of that (about 4 degrees) is a straight ball
   function bwFit(pts) {
     if (pts.length < 3) return null;
     const p0 = pts[0], p1 = pts[pts.length - 1], dy = p0.y - p1.y; if (dy < 24) return null;
-    let s11 = 0, s12 = 0, s22 = 0, b1 = 0, b2 = 0;
-    for (const q of pts) { const u = (p0.y - q.y) / dy, x = q.x - p0.x; s11 += u * u; s12 += u * u * u; s22 += u * u * u * u; b1 += x * u; b2 += x * u * u; }
-    const det = s11 * s22 - s12 * s12; let c1 = 0, c2 = 0;
-    if (Math.abs(det) > 1e-6) { c1 = (b1 * s22 - b2 * s12) / det; c2 = (s11 * b2 - s12 * b1) / det; } else c1 = (p1.x - p0.x);
-    const r1 = c1 / dy, r2 = c2 / dy;
-    const dz = v => (Math.abs(v) < 0.16 ? 0 : Math.sign(v) * (Math.abs(v) - 0.16) / 0.84);   // a straight flick stays straight
+    const xAt = u => { const yy = p0.y - u * dy; for (let i = 1; i < pts.length; i++) { const a = pts[i - 1], b = pts[i]; if ((a.y - yy) * (b.y - yy) <= 0 && a.y !== b.y) return a.x + (b.x - a.x) * (a.y - yy) / (a.y - b.y); } return u < 0.5 ? p0.x : p1.x; };   // where the finger was u of the way up
+    const s0 = (xAt(0.4) - xAt(0)) / (0.4 * dy), s1 = (xAt(1) - xAt(0.6)) / (0.4 * dy);   // sideways px per px up: the first 40% and the last 40% of the flick
+    const turn = (Math.atan(s1) - Math.atan(s0)) * 180 / Math.PI;                         // degrees; + = the flick ends turning right
+    const dz = v => (Math.abs(v) < BW_DEAD ? 0 : Math.sign(v) * (Math.abs(v) - BW_DEAD) / (1 - BW_DEAD));
     let k = pts.length - 1; while (k > 0 && p1.t - pts[k].t < 90) k--;
     const q = pts[k], dt = Math.max(30, p1.t - q.t), v = Math.max(0, (q.y - p1.y) / dt);       // px per ms, upward
-    return { aimN: clamp(r1 * 1.5), hookN: clamp(dz(r2 * 1.3)), powN: clamp((v - 0.35) / 1.7, 0.18, 1), dy, v };
+    return { aimN: clamp(s0 * 1.5), hookN: clamp(dz(clamp(turn / BW_TURN))), powN: clamp((v - 0.35) / 1.7, 0.18, 1), dy, v, turn };
   }
+  const bwSpinTxt = h => Math.abs(h) < 0.05 ? 'STRAIGHT' : (h < 0 ? '↶ HOOK LEFT ' : 'HOOK RIGHT ↷ ') + Math.round(Math.abs(h) * 100) + '%';
   function renderBowl(L) {
-    BW.L = L; BW.mine = !!L.mine; BW.bump = L.bump == null ? true : !!L.bump; BW.mode = null; BW.thrown = 0; BW.steer = 0;
+    BW.L = L; BW.mine = !!L.mine; BW.bump = L.bump == null ? true : !!L.bump; BW.mode = null; BW.thrown = 0;
     BW.st.who = L.who || ''; BW.st.frame = L.frame || 1; BW.st.frames = L.frames || 3; BW.st.ball = L.ball || 1; BW.st.ph = L.ph || 'aim'; BW.st.msg = ''; if (L.pins != null) BW.st.pins = L.pins;
     if (BW.mine) { BW.x = 0; BW.aimN = 0; BW.hookN = 0; BW.powN = 0; }
     stage.innerHTML = `<div class="bowlPad ${BW.mine ? 'mine' : ''}"><div class="bwTop"><b>${BW.mine ? 'YOUR ROLL' : esc((L.who || 'Someone') + ' is bowling')}</b>${BW.mine ? '<button class="bwBump" id="bwBump"></button>' : ''}<span>Frame ${BW.st.frame}/${BW.st.frames} · ${BW.st.ball === 1 ? '1st' : '2nd'} ball</span></div>
@@ -822,15 +832,15 @@
       // prompts
       const pe = $('#bwPrompt'); let pt = '';
       if (!BW.mine) pt = st.ph === 'show' && st.msg ? st.msg : '';
-      else if (st.ph === 'roll') pt = '◀  DRAG TO STEER  ▶';
+      else if (st.ph === 'roll') pt = bwSpinTxt(BW.hookN);
       else if (st.ph === 'show') pt = st.msg || '';
-      else if (BW.mode === 'throw') pt = BW.hookN ? (BW.hookN > 0 ? 'HOOK →' : '← HOOK') : 'RELEASE!';
+      else if (BW.mode === 'throw') pt = BW.hookN ? bwSpinTxt(BW.hookN) : 'STRAIGHT · RELEASE!';
       if (pe && pe.textContent !== pt) { pe.textContent = pt; pe.classList.toggle('bwBig', st.ph === 'show'); }
       const bb = $('#bwBump'); if (bb) { const t = BW.bump ? '🛡 Bumpers ON' : '🛡 Bumpers OFF'; if (bb.textContent !== t) { bb.textContent = t; bb.classList.toggle('on', BW.bump); } bb.disabled = st.ph !== 'aim'; }
       const pw = $('#bwPowI'); if (pw) pw.style.width = Math.round((BW.mode === 'throw' ? BW.powN : (st.ph === 'roll' ? 0 : 0)) * 100) + '%';
       if (!BW.mine) hint(st.ph === 'roll' ? 'Rolling…' : 'Watch the TV — send a reaction 😀');
-      else if (st.ph === 'aim') hint(BW.mode === 'throw' ? 'Keep going up — faster = harder' : 'Slide the ball side to side, then FLICK it up. Curve the flick for a hook!');
-      else if (st.ph === 'roll') hint('Nudge the ball with your thumb');
+      else if (st.ph === 'aim') hint(BW.mode === 'throw' ? 'Faster = harder · curl the end for spin' : 'Slide the ball, then FLICK it up. Curl the end of the flick to spin it!');
+      else if (st.ph === 'roll') hint('It\'s out of your hands now: watch it bite!');
       else hint('');
       BW.raf = requestAnimationFrame(draw);
     };
@@ -838,21 +848,19 @@
     if (!BW.mine) return;
     $('#bwBump').addEventListener('click', () => { if (BW.st.ph !== 'aim') return; BW.bump = !BW.bump; sendMsg({ t: 'act', a: 'bumpers', i: BW.bump ? 1 : 0 }); navigator.vibrate?.(10); });
     // ----- touch -----
-    let pid = null, pts = [], sx0 = 0, lastSend = 0;
+    let pid = null, pts = [], lastSend = 0;
     wrap.style.touchAction = 'none';
     const pos = e => { const r = cv.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top, t: performance.now() }; };
     const sendAim = (force) => { const n = performance.now(); if (!force && n - lastSend < 70) return; lastSend = n; sendMsg({ t: 'act', a: 'bowlaim', id: [BW.x, BW.aimN, BW.hookN].map(v => +v.toFixed(3)).join('|'), p: +BW.powN.toFixed(2) }); };
     wrap.addEventListener('pointerdown', e => {
       e.preventDefault(); if (pid != null) return; pid = e.pointerId; try { wrap.setPointerCapture(pid); } catch (_) {}
-      const q = pos(e); pts = [q]; sx0 = q.x;
+      const q = pos(e); pts = [q];
       if (BW.st.ph === 'aim') { BW.mode = 'slide'; BW.x = fromPx(q.x); BW.aimN = 0; BW.hookN = 0; BW.powN = 0; sendAim(true); navigator.vibrate?.(8); }
-      else if (BW.st.ph === 'roll') { BW.mode = 'steer'; }
     });
     wrap.addEventListener('pointermove', e => {
       if (e.pointerId !== pid) return; const q = pos(e); pts.push(q); if (pts.length > 80) pts.shift();
       if (BW.mode === 'slide') { const dy = pts[0].y - q.y; if (dy > 22) { BW.mode = 'throw'; navigator.vibrate?.(10); let k = pts.length - 1; while (k > 0 && pts[k].y < pts[0].y - 6) k--; pts = pts.slice(k); } /* the flick starts where the finger started rising */ else { BW.x = fromPx(q.x); sendAim(); } }
       if (BW.mode === 'throw') { const f = bwFit(pts); if (f) { BW.aimN = f.aimN; BW.hookN = f.hookN; BW.powN = f.powN; sendAim(); } }
-      if (BW.mode === 'steer') { BW.steer = clamp((q.x - sx0) / (cw * 0.22)); const n = performance.now(); if (n - lastSend > 50) { lastSend = n; sendMsg({ t: 'in', x: +BW.steer.toFixed(2), y: 0, a: false, b: false, touch: true }); } }
     });
     const end = e => {
       if (e.pointerId !== pid) return; pid = null;
@@ -862,8 +870,7 @@
           BW.aimN = f.aimN; BW.hookN = f.hookN; BW.powN = f.powN; BW.thrown = Date.now();
           sendMsg({ t: 'act', a: 'bowl', id: [BW.x, f.aimN, f.hookN].map(v => +v.toFixed(3)).join('|'), p: +f.powN.toFixed(2) }); navigator.vibrate?.([30, 20, 50]);
         } else { toast('Flick a bit longer and faster! 💨'); BW.mode = null; BW.powN = 0; }
-      } else if (BW.mode === 'steer') { BW.steer = 0; sendMsg({ t: 'in', x: 0, y: 0, a: false, b: false, touch: false }); }
-      else if (BW.mode === 'slide') sendAim(true);
+      } else if (BW.mode === 'slide') sendAim(true);
       if (BW.mode !== 'throw' || !BW.thrown) BW.mode = null;
     };
     wrap.addEventListener('pointerup', end); wrap.addEventListener('pointercancel', end);
@@ -880,13 +887,21 @@
     TN.sk = TN.sk == null ? st.k : TN.sk + (st.k - TN.sk) * a;
     return TN.sp;
   }
+  // a tennis flick: its overall direction is the aim (left / right), its speed at the end is the power
+  function tnFit(pts) {
+    if (pts.length < 3) return null; const p0 = pts[0], p1 = pts[pts.length - 1], dy = p0.y - p1.y; if (dy < 24) return null;
+    let k = pts.length - 1; while (k > 0 && p1.t - pts[k].t < 90) k--;
+    const q = pts[k], dt = Math.max(30, p1.t - q.t), v = Math.max(0, (q.y - p1.y) / dt);
+    return { aim: clamp((p1.x - p0.x) / dy * 1.6), pow: clamp(0.25 + 0.75 * clamp((v - 0.35) / 1.7, 0, 1), 0.25, 1), dy, v };
+  }
+  const TN_GR = (g, tt) => g === 3 ? 'PERFECT!' : g === 2 ? 'GOOD' : tt < 0 ? (g === 1 ? 'EARLY · pulled left' : 'WAY TOO EARLY') : (g === 1 ? 'LATE · pushed right' : 'WAY TOO LATE');
   function renderTennis(L) {
     TN.st = null; TN.trail = null; TN.sp = null; TN.sb = null; TN.sk = null; TN.serve = !!L.serve; TN.lv = L.lv | 0;
     stage.innerHTML = `<div class="tnPad"><div class="bwTop"><b>YOUR SHOT</b><button class="bwBump on" id="tnLvl">${TN_LV[TN.lv]}</button><span id="tnScore">${L.serve ? 'You serve' : 'Rally'}</span></div>
-      <div class="tnBars"><div class="tnBar"><i id="tnSt"></i><span>💨 STAMINA</span></div><div class="tnBar hv"><i id="tnHv"></i><span id="tnHvT">🔥 POWER</span></div></div>
+      <div class="tnBars"><div class="tnBar"><i id="tnSt"></i><span>💨 STAMINA</span></div><div class="tnBar hv"><i id="tnHv"></i><span id="tnHvT">🎯 TIMING</span></div></div>
       <div class="bwWrap" id="tnWrap"><canvas id="tnCv"></canvas><div class="bwPrompt" id="tnPrompt"></div></div>
       <div class="tnAdv" id="tnAdv"></div>
-      <div class="tnShots">${[['d', '💥 DRIVE', 'fast · tires them'], ['l', '🌈 LOB', 'beats the net man'], ['p', '🪶 DROP', 'beats the deep one'], ['s', '🛡 SLICE', 'safe · saves breath']].map(s => `<button data-s="${s[0]}" class="${TN.shot === s[0] ? 'on' : ''}"><b>${s[1]}</b><small>${s[2]}</small></button>`).join('')}</div>
+      <div class="tnShots">${[['d', '💥 DRIVE', 'harder = deeper'], ['l', '🌈 LOB', 'over the net man'], ['p', '🪶 DROP', 'soft flick = short'], ['s', '🛡 SLICE', 'low · safe']].map(s => `<button data-s="${s[0]}" class="${TN.shot === s[0] ? 'on' : ''}"><b>${s[1]}</b><small>${s[2]}</small></button>`).join('')}</div>
       <div class="rhint" id="tnHint"></div></div>`;
     stage.querySelectorAll('.tnShots button').forEach(b => b.addEventListener('pointerdown', e => { e.stopPropagation(); TN.shot = b.dataset.s; stage.querySelectorAll('.tnShots button').forEach(x => x.classList.toggle('on', x === b)); navigator.vibrate?.(10); }));
     $('#tnLvl').addEventListener('click', () => { TN.lv = (TN.lv + 1) % 3; $('#tnLvl').textContent = TN_LV[TN.lv]; sendMsg({ t: 'act', a: 'tlevel', i: TN.lv }); navigator.vibrate?.(10); });   // easy → normal → hard
@@ -916,11 +931,11 @@
       let prompt = '', hint = '';
       if (!st) { prompt = ''; hint = 'Get ready…'; }
       else {
-        if (st.tg && (st.ph === 'serve' || st.ph === 'rally')) st.tg.forEach((q, ti) => {   // the target rings: land the ball in the bright one for a BULLSEYE (2 points)
+        if (st.tg && (st.ph === 'serve' || st.ph === 'rally')) st.tg.forEach((q, ti) => {   // the OPEN court: the spot farthest from the players on that side (bright: theirs, where to send it)
           const x = Xd(q[0], q[1]), y = Yd(q[1]), r = Math.max(9, Sc(q[1]) * 24), pu = 0.5 + 0.5 * Math.sin(performance.now() / 160 + ti), mine = ti === 0;
           g.save(); g.globalAlpha = mine ? 1 : 0.4; g.fillStyle = `rgba(255,212,59,${0.18 + 0.15 * pu})`; g.beginPath(); g.ellipse(x, y, r, r * 0.5, 0, 0, 7); g.fill(); g.lineWidth = 3; g.strokeStyle = '#fff3bf'; g.stroke();
           g.fillStyle = 'rgba(255,77,109,.75)'; g.beginPath(); g.ellipse(x, y, r * 0.42, r * 0.21, 0, 0, 7); g.fill();
-          if (mine) { g.fillStyle = '#fff'; g.font = '800 11px system-ui'; g.textAlign = 'center'; g.fillText('🎯 ×2', x, y - r * 0.62); } g.restore(); });
+          if (mine) { g.fillStyle = '#fff'; g.font = '800 11px system-ui'; g.textAlign = 'center'; g.fillText('OPEN', x, y - r * 0.62); } g.restore(); });
         const pls = tnSm(st);
         for (const q of pls.slice().sort((a, b) => b[1] - a[1])) { const mine = q[2] === 1, x = Xd(q[0], q[1]), y = Yd(q[1]), r = Math.max(7, Sc(q[1]) * 15);
           g.fillStyle = 'rgba(0,0,0,.3)'; g.beginPath(); g.ellipse(x, y + r * 0.7, r * 0.95, r * 0.38, 0, 0, 7); g.fill();
@@ -928,26 +943,31 @@
           if (mine) { g.fillStyle = '#fff'; g.font = '800 11px system-ui'; g.textAlign = 'center'; g.fillText('YOU', x, y - r * 2.2); } }
         // my timing ring
         const my = pls.find(q => q[2] === 1);
-        if (my && st.r && st.live) { const x = Xd(my[0], my[1]), y = Yd(my[1]) - 4, rr = (16 + (TN.sk == null ? st.k : TN.sk) * 78) * Math.max(0.8, Sc(my[1])), col = st.z === 2 ? '#51cf66' : st.z === 1 ? '#ffd43b' : '#ffffff';
-          g.lineWidth = 6; g.strokeStyle = col; g.globalAlpha = 0.95; g.beginPath(); g.arc(x, y, rr, 0, 7); g.stroke(); g.globalAlpha = 1; g.lineWidth = 3; g.strokeStyle = 'rgba(255,255,255,.7)'; g.beginPath(); g.arc(x, y, 16 * Math.max(0.8, Sc(my[1])), 0, 7); g.stroke();
-          if (st.z === 2) prompt = 'NOW!'; else if (st.z === 1) prompt = 'almost…'; }
+        // my timing ring: it closes on the inner circle exactly when the ball reaches my racket (run on this phone's own clock, so it is smooth)
+        const rem = st.due != null && st.due < 8 ? st.due - (performance.now() - (TN.stAt || 0)) / 1000 - 0.04 : null, tw = st.tw || [0.075, 0.15, 0.25];
+        if (my && st.r && st.live && rem != null && rem > -0.3) { const sc = Math.max(0.8, Sc(my[1])), x = Xd(my[0], my[1]), y = Yd(my[1]) - 4, rr = (16 + Math.max(0, Math.min(1, rem / 1.1)) * 78) * sc, a = Math.abs(rem);
+          const col = a <= tw[0] ? '#51cf66' : a <= tw[1] ? '#ffd43b' : '#ffffff';
+          g.lineWidth = 6; g.strokeStyle = col; g.globalAlpha = 0.95; g.beginPath(); g.arc(x, y, rr, 0, 7); g.stroke(); g.globalAlpha = 1; g.lineWidth = 3; g.strokeStyle = 'rgba(255,255,255,.7)'; g.beginPath(); g.arc(x, y, 16 * sc, 0, 7); g.stroke();
+          if (st.ov) prompt = a <= tw[1] ? 'SMASH IT!' : 'OVERHEAD!'; else if (a <= tw[1]) prompt = 'NOW!'; else if (rem < 0.45) prompt = 'almost…'; }
+        if (st.tq != null && st.tq >= 0 && !(st.r && st.live) && (st.ph === 'rally' || st.ph === 'serve')) prompt = TN_GR(st.tq, st.tt || 0);   // how I timed my last hit
         // ball (a shadow on the court, the ball above it)
         if (st.live && st.b) { const B = TN.sb || st.b; const bx = Xd(B[0], B[1]), by = Yd(B[1]), s = Math.max(0.7, Sc(B[1])), h = B[2] * 15 * s, br = Math.max(4.5, 7 * s);
           g.fillStyle = 'rgba(0,0,0,.35)'; g.beginPath(); g.ellipse(bx, by, br * 1.1, br * 0.45, 0, 0, 7); g.fill();
           g.fillStyle = '#e6f76a'; g.beginPath(); g.arc(bx, by - h - br, br, 0, 7); g.fill(); g.strokeStyle = 'rgba(255,255,255,.9)'; g.lineWidth = 1.4; g.beginPath(); g.arc(bx, by - h - br, br * 0.7, 0.5, 2.6); g.stroke(); }
         if (st.ph === 'serve') { if (st.sv) { prompt = 'FLICK UP TO SERVE'; hint = 'Flick up to toss and serve · flick faster = harder'; } else hint = 'Get ready to return'; }
-        else if (st.ph === 'rally') hint = st.r ? (st.z === 2 ? 'Flick NOW!' : 'Wait for the ring to close, then flick') : 'Their ball — get ready';
+        else if (st.ph === 'rally') hint = st.r ? (st.ov ? 'A high ball over your head: flick to SMASH it!' : 'Flick when the ring closes · flick left / right to aim') : 'Their ball — get ready';
         else if (st.ph === 'point') { prompt = st.msg || ''; hint = ''; }
         else if (st.ph === 'var') { prompt = 'HAWK-EYE'; hint = 'Reviewing the line…'; }
         else if (st.ph === 'end') { prompt = st.msg || 'GAME OVER'; }
-        if (hint === '' && st.ph !== 'point' && st.ph !== 'end' && st.ph !== 'var') hint = 'Pick a shot, then flick up — flick faster = harder';
+        if (hint === '' && st.ph !== 'point' && st.ph !== 'end' && st.ph !== 'var') hint = 'Pick a shot · flick where you want it · faster = harder';
       }
       // the finger's trail
       if (TN.trail) { const a = 1 - (performance.now() - TN.trail.t) / 450; if (a > 0) { g.lineCap = 'round'; g.lineJoin = 'round'; g.lineWidth = 8; g.strokeStyle = `rgba(255,255,255,${a * 0.8})`; g.beginPath(); TN.trail.pts.forEach((q, i) => (i ? g.lineTo(q.x, q.y) : g.moveTo(q.x, q.y))); g.stroke(); } else TN.trail = null; }
       if (st) { const a = $('#tnSt'), h = $('#tnHv'); if (a) { a.style.width = Math.round((st.sa == null ? 1 : st.sa) * 100) + '%'; a.style.background = st.sa > 0.5 ? '#51cf66' : st.sa > 0.25 ? '#ffd43b' : '#ff4d6d'; }
-        if (h) { const full = (st.hv || 0) >= 1; h.style.width = Math.round((st.hv || 0) * 100) + '%'; h.parentNode.classList.toggle('full', full); const ht = $('#tnHvT'); if (ht) ht.textContent = full ? '🔥 FIREBALL READY!' : '🔥 POWER'; if (full && st.r) hint = 'POWER FULL — your next hit is an unstoppable FIREBALL!'; } }
+        if (h && st.tq != null && st.tq >= 0) { h.style.width = Math.round((st.tq + 1) / 4 * 100) + '%'; h.style.background = st.tq === 3 ? '#51cf66' : st.tq === 2 ? '#ffd43b' : '#ff922b'; const ht = $('#tnHvT'); if (ht) ht.textContent = '🎯 ' + (st.tq === 3 ? 'PERFECT' : st.tq === 2 ? 'GOOD' : (st.tt || 0) < 0 ? 'EARLY' : 'LATE'); } }
       if (st) { const av = $('#tnAdv'); if (av) { const t = st.ph === 'rally' || st.ph === 'serve' ? (st.am || '') : ''; if (av.textContent !== t) av.textContent = t; }
-        stage.querySelectorAll('.tnShots button').forEach(b => b.classList.toggle('rec', !!st.ad && b.dataset.s === st.ad && (st.ph === 'rally' || st.ph === 'serve'))); }
+        stage.querySelectorAll('.tnShots button').forEach(b => b.classList.toggle('rec', !!st.ad && b.dataset.s === st.ad && (st.ph === 'rally' || st.ph === 'serve')));
+        const db = stage.querySelector('.tnShots button[data-s="d"] b'); if (db) { const t = st.ov && st.r ? '💥 SMASH' : '💥 DRIVE'; if (db.textContent !== t) db.textContent = t; } }
       const sc = $('#tnScore'); if (sc) { const t = !st ? '' : st.ph === 'serve' ? (st.sv ? 'You serve' : 'Return') : st.ph === 'rally' ? (st.r ? 'Your shot' : 'Their ball') : st.ph === 'var' ? 'Review' : ''; if (sc.textContent !== t) sc.textContent = t; }
       const pe = $('#tnPrompt'); if (pe && pe.textContent !== prompt) { pe.textContent = prompt; pe.classList.toggle('bwBig', !!prompt && (st && (st.ph === 'point' || st.ph === 'end' || st.z === 2))); pe.classList.toggle('bwLong', prompt.length > 16); }
       const he = $('#tnHint'); if (he && he.textContent !== hint) he.textContent = hint;
@@ -962,8 +982,8 @@
     wrap.addEventListener('pointermove', e => { if (e.pointerId !== pid) return; pts.push(pos(e)); if (pts.length > 60) pts.shift(); TN.trail = { pts: pts.slice(), t: performance.now() + 9999 }; });
     const end = e => {
       if (e.pointerId !== pid) return; pid = null;
-      const f = bwFit(pts); let aim = 0, pw = 0.62; const shot = TN.shot;   // the shot is the one you picked: the swipe only gives power and direction
-      if (f && f.dy >= 50) { aim = clamp(f.aimN * 1.2); pw = clamp(0.3 + f.powN * 0.7, 0.3, 1); }
+      const f = tnFit(pts); let aim = 0, pw = 0.55; const shot = TN.shot;   // the shot is the one you picked; the flick gives the direction and the power (a tap = a medium ball down the middle)
+      if (f && f.dy >= 50) { aim = f.aim; pw = f.pow; }
       else if (pts.length > 4 && Math.abs(pts[pts.length - 1].x - pts[0].x) > 30) return;   // a sideways scribble isn't a swing
       TN.trail = pts.length > 4 ? { pts: pts.slice(), t: performance.now() } : null;
       sendMsg({ t: 'act', a: 'swing', id: aim.toFixed(2) + '|' + shot, p: +pw.toFixed(2) }); navigator.vibrate?.([20, 15, 30]);
@@ -1507,7 +1527,7 @@
     else if (m.t === 'focus') { vipFocus = m; showFocus(); }
     else if (m.t === 'snap') onSnap(m);
     else if (m.t === 'fi') { FI.st = m; }
-    else if (m.t === 'tn') { TN.st = m; if (m.lv != null && m.lv !== TN.lv) { TN.lv = m.lv; const lb = $('#tnLvl'); if (lb) lb.textContent = TN_LV[TN.lv]; } }
+    else if (m.t === 'tn') { TN.st = m; TN.stAt = performance.now(); if (m.lv != null && m.lv !== TN.lv) { TN.lv = m.lv; const lb = $('#tnLvl'); if (lb) lb.textContent = TN_LV[TN.lv]; } }
     else if (m.t === 'bowl') { const s = BW.st; s.ph = m.ph; if (m.x != null) { s.x = +m.x; s.z = +m.z; } if (m.pins != null) s.pins = m.pins | 0; if (m.bump != null) BW.bump = !!m.bump; s.msg = m.msg || ''; if (m.ph !== 'aim') BW.thrown = BW.thrown || 1; if (m.ph === 'aim') { BW.thrown = 0; BW.mode = null; } }
     else if (m.t === 'paint') { if (TM.on) TM.paint = m; }
     else if (m.t === 'buzz') navigator.vibrate?.(m.ms || 80);

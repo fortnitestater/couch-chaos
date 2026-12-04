@@ -1,5 +1,5 @@
 // STRIKE BOWLING, in a real bowling alley: eleven lanes, other people bowling on theirs, a birthday party on one lane and
-// a buffet on another. You throw from your phone (slide, flick, curve the flick for a hook, nudge it while it rolls).
+// a buffet on another. You throw from your phone (slide, flick, curl the end of the flick for a hook; once it's thrown it's out of your hands).
 // The physics is real-ish: a ball on an oiled lane that skids and then grips (the hook comes late), and ten pins that are
 // separate bodies: struck, they tip over an edge or wobble back, slide, and knock each other down.
 #include "classic.h"
@@ -107,9 +107,10 @@ struct PinSet {
 };
 void StepPins(PinSet& ps, float dt) { int n = std::max(1, std::min(16, (int)ceilf(dt * 240.f))); for (int i = 0; i < n; i++) ps.Step(dt / n); }
 void RollStep(Ball& b, PinSet& ps, float dt, float steer) {
+  (void)steer;
   int n = std::max(1, std::min(16, (int)ceilf(dt * 240.f))); float h = dt / n;
   for (int i = 0; i < n; i++) {
-    if (b.z < HEAD_Z) { b.vx += b.ax * Prof(b.z) * h; if (b.z < 15.5f) b.vx += -steer * 0.12f * h; }
+    if (b.z < HEAD_Z) b.vx += b.ax * Prof(b.z) * h;   // the hook comes only from the spin put on at the release (steering after it is gone)
     b.x += b.vx * h; b.z += b.vz * h; b.rot += b.vz * h / BALL_R;
     if (b.bump) {   // the bumper rails: the ball hits the padded face, loses most of its sideways speed and rebounds
       if (b.z < BUMP_END && fabsf(b.x) > BUMP_X) { float sg = copysignf(1.f, b.x); b.x = sg * BUMP_X; if (b.vx * sg > 0) { b.vx *= -BUMP_E; b.vz *= 0.985f; b.bumped = true; } }
@@ -121,6 +122,49 @@ void RollStep(Ball& b, PinSet& ps, float dt, float steer) {
   }
 }
 
+// ----- the pinsetter's cycle, timed like a real machine (AMF 82-70 / Brunswick A-2), a little brisker -----
+// RESPOT, after a first ball that leaves pins standing: the rake drops in front of the deck as a guard; the setting table comes down and its tongs
+//   close on the necks of the standing pins; the table lifts them; the rake sweeps the deadwood back into the pit and comes forward again; the table
+//   sets the same pins back on their spots, lets go and goes back up; the rake lifts.
+// NEW RACK, after a strike or a second ball: the rake drops, sweeps everything (pins left standing too) into the pit and comes back; the table
+//   comes down with ten fresh pins in its cups, sets them, goes back up; the rake lifts.
+struct PinCycle {
+  float t = -1; int mode = 0;   // t: seconds into the cycle (-1: parked); mode 0 respot, 1 new rack
+  static constexpr float TP = 0.95f, LP = 0.62f;   // the table parked up in the machine (behind the masking); how high it holds pins while the deck is swept
+  static float E(float t, float a, float b) { float u = Clamp((t - a) / (b - a), 0.f, 1.f); return u * u * (3 - 2 * u); }
+  bool On() const { return t >= 0; }
+  float End() const { return mode ? 2.45f : 3.3f; }
+  float SetAt() const { return mode ? 1.8f : 2.65f; }      // the pins stand on the deck again
+  float GripAt() const { return mode ? 1.3f : 0.75f; }     // respot: the tongs close on the standing pins; new rack: the fresh rack starts down
+  float SweepFrom() const { return mode ? 0.4f : 1.3f; }
+  float SweepTo() const { return mode ? 0.95f : 1.85f; }
+  // the rake: (height of its bottom edge, where it is along the lane). Parked up behind the masking; it drops forward to its guard spot in front of the head pin
+  Vector2 Rake() const {
+    const float PY = 1.0f, PZ = 18.2f, GY = 0.05f, GZ = 17.92f, BZ = 19.62f;
+    if (t < 0) return { PY, PZ };
+    float dn = E(t, 0, 0.4f), up = E(t, mode ? 2.1f : 2.95f, End()), y = Lerp(Lerp(PY, GY, dn), PY, up), z = Lerp(PZ, GZ, dn);
+    float s0 = SweepFrom(), s1 = SweepTo(), r1 = s1 + 0.45f;
+    if (t > s0 && t < r1) z = t < s1 ? Lerp(GZ, BZ, E(t, s0, s1)) : Lerp(BZ, GZ, E(t, s1, r1));
+    if (up > 0) z = Lerp(GZ, PZ, up);
+    return { y, z };
+  }
+  // the table: its height over the grip point of a pin standing on the deck (0: its tongs are round the necks)
+  float Table() const {
+    if (t < 0) return TP;
+    if (mode == 0) {
+      if (t < 0.9f) return Lerp(TP, 0, E(t, 0.25f, 0.75f));
+      if (t < 2.25f) return Lerp(0, LP, E(t, 0.9f, 1.3f));
+      if (t < 2.78f) return Lerp(LP, 0, E(t, 2.25f, 2.65f));
+      return Lerp(0, TP, E(t, 2.78f, 3.15f));
+    }
+    if (t < 1.93f) return Lerp(TP, 0, E(t, 1.3f, 1.8f));
+    return Lerp(0, TP, E(t, 1.93f, 2.3f));
+  }
+  bool Holding() const { return t >= GripAt() && t < SetAt(); }   // the standing pins ride with the table
+  float PinsUp() const { return Holding() ? Table() : 0.f; }
+  float Tongs() const { if (t < 0) return 0; return mode == 0 ? E(t, 0.75f, 0.88f) * (1 - E(t, 2.65f, 2.78f)) : 1 - E(t, 1.8f, 1.93f); }   // 0 open .. 1 closed
+};
+
 // ----- the people in the alley -----
 struct Lane {
   int k = 0, kind = 0;   // kind: 0 a regular lane, 1 the buffet, 2 the birthday party
@@ -129,7 +173,7 @@ struct Lane {
   int ph = 0; float t = 0, wait = 2, sx = 0, nz = -3.9f, slope = 0, hookN = 0, vz = 8; bool rel = false, cheer = false; float cheerT = 0, sfxT = 0; int downN = 0;
   unsigned hsh = 0; Color shirt = WHITE; Color ballCol = WHITE;
   bool bump = true;          // its bumpers (a kids' party has them up; a league bowler doesn't)
-  float swU = -1, rkT = 9;   // its pinsetter: the sweep (0..1 through the cycle, -1 parked) and how long ago it lowered a fresh rack
+  PinCycle cy;   // its pinsetter
 };
 
 // ---- cameras: a shot is where the camera is, what it looks at, and its lens
@@ -137,6 +181,7 @@ struct Shot { Vector3 p{}, t{}; float f = 55; };
 inline float Sm(float t) { t = Clamp(t, 0.f, 1.f); return t * t * (3 - 2 * t); }
 inline Shot ShotLerp(const Shot& a, const Shot& b, float u) { return { Vector3Lerp(a.p, b.p, u), Vector3Lerp(a.t, b.t, u), Lerp(a.f, b.f, u) }; }
 const Shot DECK = { { 1.3f, 1.2f, 16.0f }, { -0.05f, 0.2f, 19.3f }, 38 };   // the pin deck, seen from the side after a ball
+const Shot CYC = { { 1.2f, 0.95f, 15.45f }, { -0.08f, 0.44f, 18.85f }, 43 };   // the pinsetter at work: the deck, the rake and the table with the pins it holds
 // the bowler walks up: you step out of your own head, back and up, to a view over their shoulder from behind
 inline Shot WindShot(float x, float wt) { float e = Clamp(wt / 1.4f, 0.f, 1.f); return { { x + 0.6f - 0.2f * e, 1.95f - 0.35f * e, -6.2f + 1.5f * e }, { x - 0.05f, 0.95f, 0.5f }, 50 }; }
 // the ball is let go: a low tracking shot right behind it with a lens punch and a slow sway, swinging out to the pin deck as it arrives
@@ -170,7 +215,7 @@ struct Bowling : Classic {
   // the intro
   float introT = 0, fadeA = 0, fadeSpd = 1.1f, blackT = 0, impT = -1, camX = 0; int introWho = 0; bool introBlack = false, introFade = false, introThrown = false, introHit = false, introRose = false; int cues = 0;
   struct HeroPin { bool on = false; Vector3 p{}, q{}; float t = 0, ang = 0; } hero;
-  float showT = 0, sweepU = -1, rackT = 9; bool swPlayed = false, rkPlayed = true;   // the pinsetter: sweepU runs 0..1 through the sweep, rackT how long ago a new rack was set
+  float showT = 0, cycAt = 0; int cycMode = 0; bool cycGo = false;   // the pinsetter after this ball: when it starts (after the reaction) and which cycle
   int reactKind = 0; float reactDur = 1; bool reactCut = false, heroDraw = false, hideHud = false;   // reactKind: 1 strike, 2 spare, 3 nothing at all, 4 a few pins
   float personY = 0;   // hideHud: the scoreboard and captions stay off while the screen fades up from black
   Lane& Mine() { return lanes[-LMIN]; }
@@ -244,7 +289,6 @@ struct Bowling : Classic {
   void Back(int p) { if (Away(p)) { away[p] = 0; Banner("👋 " + P(p).name + " is back!", 1400, "#8ce99a"); } }
   void AimPhase() {
     bool cut = phase == "show";   // back to your own eyes: a straight cut, through a quick dip to black
-    if (roll == 0 && phase != "intro") { rackT = 0; rkPlayed = false; }   // a new frame: the machine sets down a fresh rack
     phase = "aim"; wait = P(cur).bot ? frand(1.8f, 2.8f) : Away(cur) ? 6 : 20; Mine().ball.on = false; camZ = -3.4f; shot = false; crash = false; startMask = Mine().pins.Mask();
     if (cut) { rig.Cut(); fadeA = 0.8f; fadeSpd = 1.f / 0.4f; }
     bxn = bxs = baimN = bhookN = 0; bpowN = 0.7f; aimLive = false; aim = 0;
@@ -273,7 +317,7 @@ struct Bowling : Classic {
     phase = "windup"; rollT = 0; sendT = 0; SendBowl("roll");
   }
   void LetGo() {
-    Lane& L = Mine(); L.ball = Ball(); L.ball.bump = Bump(); L.ball.x = wx; L.ball.z = -0.1f; L.ball.vx = wslope * wvz; L.ball.vz = wvz; L.ball.on = true; L.ball.ax = AMAX * whk;
+    Lane& L = Mine(); FinishCycle(L); L.ball = Ball(); L.ball.bump = Bump(); L.ball.x = wx; L.ball.z = -0.1f; L.ball.vx = wslope * wvz; L.ball.vz = wvz; L.ball.on = true; L.ball.ax = AMAX * whk;
     L.pins.hits = 0; L.pins.bigHit = 0;   // knocks left over from the last ball settling are not this ball's (no pin sound at release, the strike cheat waits for contact)
     DbgPins("letgo");
     wlet = true; phase = "roll"; rollT = 0; Sfx("bowlRelease"); Sfx("bowlRollOn"); Shake(3); sendT = 0; SendBowl("roll");
@@ -319,8 +363,9 @@ struct Bowling : Classic {
     if (g_dbg == 36) fprintf(stderr, "BOWL ball=%d newly=%d down=%d ballAt x=%.2f y=%.2f z=%.2f gut=%d t=%.1f%c", roll, newly, down, L.ball.x, L.ball.y, L.ball.z, (int)L.ball.gut, rollT, 10);   // debug: print every result
     pts[cur] += gain; if (again) roll = 1;
     Sfx("bowlRollOff"); Sfx("bowlGutterOff"); Sfx("bowlReturn");   // the rumble stops and the ball comes back up the return
-    phase = "show"; showT = 0; sweepU = -1; swPlayed = false; reactKind = (roll == 0 && down == 10) ? 1 : (roll == 1 && down == 10) ? 2 : newly == 0 ? 3 : 4; reactDur = reactKind == 1 ? 2.2f : reactKind == 2 ? 1.8f : reactKind == 3 ? 1.7f : 1.1f; reactCut = false;
-    wait = RES_T + fmaxf(reactDur, 1.9f) + 0.35f; SendBowl("show", res);   // the sweep runs while the bowler reacts
+    phase = "show"; showT = 0; reactKind = (roll == 0 && down == 10) ? 1 : (roll == 1 && down == 10) ? 2 : newly == 0 ? 3 : 4; reactDur = reactKind == 1 ? 2.2f : reactKind == 2 ? 1.8f : reactKind == 3 ? 1.7f : 1.1f; reactCut = false;
+    cycMode = again ? 0 : 1; cycAt = RES_T + reactDur + 0.05f; cycGo = false;   // after the reaction we watch the machine: respot the standing pins, or clear the deck and set a fresh rack
+    wait = cycAt + (cycMode ? 1.8f : 2.65f) + 0.3f; SendBowl("show", res);   // the next ball is lined up once the pins stand again (the table and rake finish going up behind it)
   }
 
   // ---------------------------------------------------------------- update
@@ -353,34 +398,35 @@ struct Bowling : Classic {
       bool near = b.z > 16.5f && b.z < 19.5f && roll == 0; ts += ((near ? 0.4f : 1.f) - ts) * fminf(1.f, dt * 8);
       if ((b.z > PIT_Z + 0.4f && !L.pins.Moving()) || rollT > 9) Score();
     }
-    if (phase == "show") { windT += dt; showT += dt; UpdateSweep(); wait -= dt; if (wait <= 0) { if (again) AimPhase(); else NextTurn(); } }
+    if (phase == "show") { windT += dt; showT += dt; if (!cycGo && showT >= cycAt) { cycGo = true; Mine().cy.t = 0; Mine().cy.mode = cycMode; } wait -= dt; if (wait <= 0) { if (again) AimPhase(); else NextTurn(); } }
   }
   // the whole alley carries on: the pins on every lane, and the other bowlers
-  // after a ball: the standing pins are lifted, the sweep bar clears everything else into the pit, the pins come back down. A new frame drops a fresh rack.
-  void UpdateSweep() {
-    const float SW0 = RES_T + 0.15f, SWD = 1.6f; float u = (showT - SW0) / SWD; if (u < 0) { sweepU = -1; return; } if (u > 1) u = 1; sweepU = u;
-    if (!swPlayed) { swPlayed = true; Sfx("bowlSweep"); }
-    SweepPins(Mine().pins, u);
-    if (u >= 1) sweepU = -1;
+  // a lane's pinsetter, one step: the pins go where the machine puts them (and on your own lane you hear it)
+  void StepCycle(Lane& L, float dt, bool main) {
+    PinCycle& c = L.cy; if (c.t < 0) return;
+    float t0 = c.t; c.t += dt; float t1 = c.t; auto at = [&](float x) { return t0 < x && t1 >= x; };
+    PinSet& ps = L.pins;
+    if (c.mode == 0 && at(c.GripAt())) for (int i = 0; i < 10; i++) if (ps.Up(i)) { PinB& q = ps.p[i]; PinSet::Home(i, q.x, q.z); q.vx = q.vz = 0; q.wobT = 0; }   // the tongs centre every pin on its spot
+    if (c.mode == 1 && at(c.GripAt())) ps.Reset();   // ten fresh pins in the table's cups, on their way down
+    if (t1 > c.SweepFrom() && t0 < c.SweepTo()) SweepPins(ps, c.Rake().y, c.mode == 1);
+    if (main && at(0.02f)) Sfx("bowlSweep");
+    if (main && at(c.SetAt() - 0.1f)) Sfx("bowlRack");
+    if (t1 >= c.End()) { for (int i = 0; i < 10; i++) if (!ps.Up(i)) ps.p[i].st = 3; c.t = -1; }   // the pit's belt has carried the deadwood away
   }
-  // the sweep board pushes everything that is down back into the pit; at the end of the cycle the machine has taken them away
-  static void SweepPins(PinSet& ps, float u) {
-    float bz = SweepBar(u).z + 0.05f;
-    if (u >= 0.25f && u < 1) for (int i = 0; i < 10; i++) {
-      PinB& q = ps.p[i]; if (q.st == 3 || ps.Up(i)) continue;
-      if (q.z < bz + 0.12f) { q.z = bz + 0.12f; q.vx = q.vz = 0; if (q.st == 0) { q.st = 2; q.tilt = 1.5f; } }
-      if (q.z > PIT_Z + 0.02f && !q.inPit) { q.inPit = true; q.vy = -1.2f; q.vz = 0.6f; }
+  void FinishCycle(Lane& L) { for (int n = 0; n < 200 && L.cy.On(); n++) StepCycle(L, 0.05f, false); }
+  // the rake pushes everything that is down (on a new rack: everything) back into the pit
+  static void SweepPins(PinSet& ps, float rz, bool all) {
+    float bz = rz + 0.05f;
+    for (int i = 0; i < 10; i++) {
+      PinB& q = ps.p[i]; if (q.st == 3 || q.inPit || (!all && ps.Up(i))) continue;
+      if (q.z < bz + 0.12f) { q.z = bz + 0.12f; q.vx = q.vz = 0; if (q.st == 0) { q.st = 2; q.tilt = 1.5f; q.dx = 0; q.dz = 1; } }
+      if (q.z > PIT_Z + 0.02f) { q.inPit = true; q.vy = -1.2f; q.vz = 0.6f; }
     }
-    if (u >= 1) for (int i = 0; i < 10; i++) if (!ps.Up(i)) ps.p[i].st = 3;
   }
-  // how high the standing pins are held by the setting table: lifted out of the sweep's way, or a fresh rack being lowered
-  static float RackDrop(float rk) { return rk < 0.9f ? 1.1f * (1 - Sm(rk / 0.9f)) : 0.f; }
-  float LaneLift(const Lane& L) { if (L.k == 0) return PinsLift(); return fmaxf(RackDrop(L.rkT), L.swU > 0 ? PinLift(L.swU) : 0.f); }
   void UpdateWorld(float dt) {
-    rackT += dt; if (!rkPlayed && rackT > 0.8f) { rkPlayed = true; Sfx("bowlRack"); }
     for (auto& L : lanes) {
-      L.rkT += dt;
       if (std::abs(L.k) == 5) continue;   // the far lanes are just scenery
+      StepCycle(L, dt, L.k == 0);
       if (L.k == 0) { if (L.ball.on && phase != "roll") RollStep(L.ball, L.pins, dt, 0); else if (phase != "roll" && L.pins.Moving()) StepPins(L.pins, dt); continue; }
       if (L.ball.on) RollStep(L.ball, L.pins, dt, 0); else if (L.pins.Moving()) StepPins(L.pins, dt);
       L.sfxT -= dt; if (L.pins.hits > 0) { if (L.sfxT <= 0 && L.pins.bigHit > 1.2f) { Sfx("pinsFar"); L.sfxT = 0.45f; } L.pins.hits = 0; L.pins.bigHit = 0; }
@@ -403,8 +449,8 @@ struct Bowling : Classic {
           L.downN = 10 - __builtin_popcount(L.pins.Mask()); L.ph = 4; L.t = 0; L.ball.on = false;
           if (L.downN >= 8) { L.cheer = true; L.cheerT = 2.2f; if (L.kind == 2) conf.Spawn({ LaneX(L.k), 2.6f, 0 }, 60, 1.6f, 3); } else L.cheer = false;
         } break;
-      case 4: { float u = (L.t - 0.3f) / 1.7f; if (u > 0 && u < 1) { L.swU = u; SweepPins(L.pins, u); } else if (u >= 1 && L.swU > 0) { SweepPins(L.pins, 1); L.swU = -1; }   // their pinsetter clears the deck…
-        if (L.t > 2.4f) { L.pins.Reset(); L.rkT = 0; L.swU = -1; L.ph = 5; L.t = 0; } } break;   // …and lowers a fresh rack
+      case 4: if (L.t >= 0.3f && L.t - dt < 0.3f) { L.cy.t = 0; L.cy.mode = 1; }   // their pinsetter clears the deck and sets a fresh rack
+        if (L.t > 0.3f + 2.5f) { L.ph = 5; L.t = 0; } break;
       case 5: L.nz = Lerp(-0.7f, -3.9f, Clamp(L.t / 1.8f, 0.f, 1.f)); if (L.t > 1.8f) { L.ph = 0; L.t = 0; L.wait = frand(1.5f, 6.0f); L.cheer = false; } break;
     }
   }
@@ -526,19 +572,6 @@ struct Bowling : Classic {
     }
   }
 
-  // the sweep bar of the pinsetter: parked up in the machine, it swings out over the deck, drops, sweeps the fallen pins back into the pit, lifts and parks again.
-  // u is 0..1 through the cycle; x is unused (the bar spans the lane)
-  static Vector3 SweepBar(float u) {
-    const Vector3 park = { 0, 0.98f, 20.02f }, out = { 0, 1.05f, 17.95f }, low = { 0, 0.06f, 17.95f }, end = { 0, 0.06f, 19.6f }, up = { 0, 1.0f, 19.6f };
-    if (u <= 0) return park; if (u >= 1) return park;
-    if (u < 0.12f) return Vector3Lerp(park, out, Sm(u / 0.12f));
-    if (u < 0.25f) return Vector3Lerp(out, low, Sm((u - 0.12f) / 0.13f));
-    if (u < 0.75f) return Vector3Lerp(low, end, (u - 0.25f) / 0.5f);
-    if (u < 0.88f) return Vector3Lerp(end, up, Sm((u - 0.75f) / 0.13f));
-    return Vector3Lerp(up, park, Sm((u - 0.88f) / 0.12f));
-  }
-  static float PinLift(float u) { if (u <= 0 || u >= 1) return 0; return 0.55f * (u < 0.12f ? Sm((u - 0.02f) / 0.1f) : u < 0.8f ? 1.f : 1 - Sm((u - 0.8f) / 0.18f)); }   // the standing pins are lifted out of the way
-  float PinsLift() { float a = rackT < 0.9f ? 1.1f * (1 - Sm(rackT / 0.9f)) : 0.f; return fmaxf(a, sweepU > 0 ? PinLift(sweepU) : 0.f); }
   Mesh sweepMesh{}, tableMesh{};
   void DrawSweepBar(float lx, Vector3 p) {   // p: the middle of the board's bottom edge
     if (!sweepMesh.vertexCount) { MeshBuilder mb;
@@ -549,18 +582,30 @@ struct Bowling : Classic {
     DrawProp(sweepMesh, MatrixTranslate(lx, p.y, p.z));
     for (int sd = -1; sd <= 1; sd += 2) lit.Draw(prim.cyl, Rod({ lx + sd * 0.53f, p.y + 0.24f, p.z }, { lx + sd * 0.6f, 1.62f, 20.42f }, 0.044f), Hex(0x9aa3b4));   // the arms, from the machine
   }
-  // the setting table: a steel plate that grips the pins by their necks to lift them clear of the sweep, and lowers each fresh rack
-  void DrawSetTable(float lx, float lift) {
-    if (lift < 0.01f) return;
+  // the setting table (the "deck" of a real machine): a steel frame with a cup over every spot, the pin's head goes up into it and a pair of tongs under
+  // it closes on the neck. It comes straight down out of the machine, lifts the standing pins clear of the rake, puts them back, and lowers each fresh rack
+  void DrawSetTable(float lx, float lift, float tongs) {
+    if (lift > PinCycle::TP - 0.01f) return;   // parked up in the machine, behind the masking
     float y = 0.3f + lift;
     if (!tableMesh.vertexCount) { MeshBuilder mb;
-      mb.Add(prim.rbox, TRS({ 0, 0, 18.68f }, { 0, 0, 0 }, { 1.02f, 0.035f, 1.0f }), Hex(0xb6bdc9));
-      for (int i = 0; i < 10; i++) { float hx, hz; PinSet::Home(i, hx, hz); mb.Add(prim.cyl, TRS({ hx, 0.012f, hz }, { 0, 0, 0 }, { 0.1f, 0.012f, 0.1f }), Hex(0x30343e)); }   // the holes the necks go through
-      for (int sd = -1; sd <= 1; sd += 2) mb.Add(prim.cyl, Rod({ sd * 0.45f, 0, 19.12f }, { sd * 0.45f, 0, 20.42f }, 0.04f), Hex(0x9aa3b4));   // the frame back into the machine
+      const Color plate = Hex(0xb6bdc9), dark = Hex(0x30343e), cup = Hex(0x6c7486), frame = Hex(0x9aa3b4);
+      mb.Add(prim.rbox, TRS({ 0, 0, 18.68f }, { 0, 0, 0 }, { 1.02f, 0.035f, 1.0f }), plate);
+      mb.Add(prim.rbox, TRS({ 0, 0.2f, 18.68f }, { 0, 0, 0 }, { 0.98f, 0.03f, 0.96f }), Hex(0x8d96a8));   // the upper deck the pins are loaded into
+      for (int i = 0; i < 10; i++) { float hx, hz; PinSet::Home(i, hx, hz);
+        mb.Add(prim.cyl, TRS({ hx, 0.012f, hz }, { 0, 0, 0 }, { 0.1f, 0.012f, 0.1f }), dark);                 // the hole the head goes up through
+        mb.Add(prim.cyl, TRS({ hx, 0.02f, hz }, { 0, 0, 0 }, { 0.085f, 0.18f, 0.085f }), cup); }              // its cup, up to the upper deck
+      for (int sd = -1; sd <= 1; sd += 2) {
+        mb.Add(prim.rbox, TRS({ sd * 0.5f, 0.1f, 18.68f }, { 0, 0, 0 }, { 0.04f, 0.24f, 1.0f }), frame);       // the side frames
+        mb.Add(prim.cyl, Rod({ sd * 0.45f, 0.2f, 19.12f }, { sd * 0.45f, 0.2f, 20.42f }, 0.04f), frame); }    // and the arms back into the machine
+      mb.Add(prim.rbox, TRS({ 0, 0.2f, 18.19f }, { 0, 0, 0 }, { 0.98f, 0.035f, 0.02f }), Hex(0xe0b020));      // a yellow hazard edge along the upper deck
       tableMesh = mb.Build(); }
     DrawProp(tableMesh, MatrixTranslate(lx, y, 0));
-    for (int sd = -1; sd <= 1; sd += 2) lit.Draw(prim.cyl, Rod({ lx + sd * 0.45f, y, 19.12f }, { lx + sd * 0.45f, 1.3f, 19.12f }, 0.04f), Hex(0x9aa3b4));   // the lift rods
-    (void)0;
+    for (int sd = -1; sd <= 1; sd += 2) lit.Draw(prim.cyl, Rod({ lx + sd * 0.45f, y + 0.2f, 19.12f }, { lx + sd * 0.45f, 1.45f, 19.12f }, 0.045f), Hex(0x9aa3b4));   // the lift rods up into the machine
+    if (tongs >= 0) {   // your lane, up close: the tongs under every cup open and close on the necks
+      float o = Lerp(0.072f, 0.037f, tongs);
+      for (int i = 0; i < 10; i++) { float hx, hz; PinSet::Home(i, hx, hz);
+        for (int sd = -1; sd <= 1; sd += 2) lit.Draw(prim.cube, TRS({ lx + hx + sd * o, y - 0.035f, hz }, { 0, 0, 0 }, { 0.026f, 0.06f, 0.07f }), Hex(0x3b4150)); }
+    }
   }
   // ten spare pins standing on the machine's own table, waiting to be set: one mesh, a lighter version of the real pin
   Mesh rackMesh{};
@@ -621,13 +666,14 @@ struct Bowling : Classic {
     Vector3 y = Vector3Scale(v, 1 / L), x = Vector3Normalize(Vector3CrossProduct(fabsf(y.y) < 0.99f ? Vector3{ 0, 1, 0 } : Vector3{ 1, 0, 0 }, y)), z = Vector3CrossProduct(x, y);
     return Matrix{ x.x * d, y.x * L, z.x * d, a.x, x.y * d, y.y * L, z.y * d, a.y, x.z * d, y.z * L, z.z * d, a.z, 0, 0, 0, 1 };
   }
-  // the masking units: one mural across every lane, hanging over the back of the pin decks (the machines sit behind it). Its lower edge
-  // clears the sweep board, so the board stays in sight under it, as in a real centre
+  // the masking units: one mural across every lane, hanging just in front of the head pins (the machines sit behind it), as in a real centre:
+  // the parked rake shows under its lower edge, the parked table is hidden behind it and comes down into view
   void DrawMasking() {
-    const float PX = LaneX(LMAX) + PITCH / 2;
-    lit.Draw(prim.cube, TRS({ 0, 2.0f, 19.32f }, { 0, 0, 0 }, { PX * 2, 1.62f, 0.1f }), Hex(0x0b0820));   // the frame behind it
-    if (masking.id) Quad(masking, { PX, 0, 19.26f }, { -PX, 0, 19.26f }, 1.25f, 2.75f, 0, 1, 0, 1, Color{ 225, 222, 235, 255 });
-    else lit.Draw(prim.cube, TRS({ 0, 2.0f, 19.26f }, { 0, 0, 0 }, { PX * 2, 1.5f, 0.02f }), Hex(0x3a1f6e));
+    const float PX = LaneX(LMAX) + PITCH / 2, MZ = 17.98f;
+    lit.Draw(prim.cube, TRS({ 0, 2.0f, MZ + 0.06f }, { 0, 0, 0 }, { PX * 2, 1.62f, 0.1f }), Hex(0x0b0820));   // the frame behind it
+    if (masking.id) Quad(masking, { PX, 0, MZ }, { -PX, 0, MZ }, 1.25f, 2.75f, 0, 1, 0, 1, Color{ 225, 222, 235, 255 });
+    else lit.Draw(prim.cube, TRS({ 0, 2.0f, MZ }, { 0, 0, 0 }, { PX * 2, 1.5f, 0.02f }), Hex(0x3a1f6e));
+    lit.Draw(prim.cube, TRS({ 0, 1.23f, MZ + 0.02f }, { 0, 0, 0 }, { PX * 2, 0.05f, 0.14f }), Hex(0x15121f));   // its bottom rail (the deck lights hide behind it)
   }
   // the capping between two lanes: a raised, glossy dark strip from the foul line to the pin deck (the ball return track runs under it)
   Mesh cappingMesh{};
@@ -666,10 +712,10 @@ struct Bowling : Classic {
       returnsMesh = mb.Build(); }
     return returnsMesh;
   }
-  // what moves at the end of a lane: its sweep board and, when it is lowered, the setting table
-  void DrawLaneEnd(float lx, int, float swU, float lift, bool = false) {
-    DrawSweepBar(lx, swU > 0 ? SweepBar(swU) : SweepBar(0));
-    DrawSetTable(lx, lift);
+  // what moves at the end of a lane: its rake and, when it is out of the machine, the setting table
+  void DrawLaneEnd(float lx, const PinCycle& c, bool close) {
+    Vector2 r = c.Rake(); DrawSweepBar(lx, { 0, r.x, r.y });
+    DrawSetTable(lx, c.Table(), close && c.On() ? c.Tongs() : -1.f);
   }
   // ---------------------------------------------------------------- the building
   void DrawHall(Color) {
@@ -688,7 +734,7 @@ struct Bowling : Classic {
       lit.Draw(prim.cube, TRS({ lx, 0.003f, 0.0f }, { 0, 0, 0 }, { 1.05f, 0.012f, 0.05f }), Hex(0xd7263d));   // foul line
       if (k == 0 ? Bump() : lanes[k - LMIN].bump) for (int sd = -1; sd <= 1; sd += 2) DrawBumper(lx, sd, std::abs(k) <= 3);
       for (int i = -3; i <= 3; i++) lit.Draw(prim.cone, TRS({ lx + i * 0.12f, 0.005f, 4.6f + fabsf((float)i) * 0.3f }, { PI / 2, 0, 0 }, { 0.04f, 0.12f, 0.01f }), Hex(0x5b2d7a));   // the arrows
-      { Lane& L = lanes[k - LMIN]; DrawLaneEnd(lx, k, k == 0 ? sweepU : L.swU, LaneLift(L)); if (k == LMIN) { lit.Rough(0.4f); DrawProp(EndsMesh(false), MatrixIdentity()); lit.Rough(0.5f); } }
+      { Lane& L = lanes[k - LMIN]; DrawLaneEnd(lx, L.cy, k == 0); if (k == LMIN) { lit.Rough(0.4f); DrawProp(EndsMesh(false), MatrixIdentity()); lit.Rough(0.5f); } }
       lit.Draw(prim.cube, TRS({ lx, 3.5f, 21.9f }, { 0, 0, 0 }, { PITCH, 1.2f, 0.3f }), Hex(0x0f0c22));      // the masking unit over the machine
       lit.Draw(prim.cube, TRS({ lx, 3.3f, 0.93f }, { 0, 0, 0 }, { 1.32f, 0.78f, 0.06f }), Hex(0x15161c));   // the overhead score screen (a flat TV)
       lit.Draw(prim.cyl, TRS({ lx, 3.69f, 0.96f }, { 0, 0, 0 }, { 0.05f, 1.5f, 0.05f }), Hex(0x2a2a36));   // on a pole from the ceiling
@@ -795,7 +841,7 @@ struct Bowling : Classic {
     else { direct = false; if (phase == "show") {
       float rs = showT - RES_T;
       if (rs >= 0 && rs < reactDur) { float u = Sm(rs / reactDur); S = { { wx + 0.95f - 0.15f * u, 1.35f, -3.75f + 0.45f * u }, { wx, 1.12f, -0.9f }, 46 }; direct = true; reactCut = true; }   // in front of the bowler, who has turned round
-      else { S = DECK; k = 2.4f; if (reactCut) { rig.Cut(); reactCut = false; } }
+      else { S = rs < 0 ? DECK : CYC; k = 2.4f; if (reactCut) { rig.Cut(); reactCut = false; } }   // after the reaction: the machine at work
     } else S = { { bxw * 0.85f, 1.62f, -5.5f }, { bxw * 0.35f, 0.5f, 15.0f }, 56 }; }
     if (g_dbg == 31) { S = { { LaneX(BIRTHDAY) + 2.6f, 1.55f, -5.2f }, { LaneX(BIRTHDAY) - 0.2f, 1.1f, -1.2f }, 50 }; k = 9; direct = false; }      // debug: the birthday lane
     if (g_dbg == 32) { S = { { LaneX(FOOD) - 2.6f, 1.55f, -5.2f }, { LaneX(FOOD) + 0.2f, 1.0f, -1.5f }, 50 }; k = 9; direct = false; }               // debug: the buffet
@@ -816,7 +862,7 @@ struct Bowling : Classic {
     if (ReflectBegin(cam)) {   // what the polished lanes mirror: the neon and lamps, every pin deck and machine, the pins and the balls
       bool nr = lit.noRec; lit.noRec = true;
       DrawProp(EndsMesh(true), MatrixIdentity()); DrawMasking();
-      for (auto& L : lanes) { float lx = LaneX(L.k); DrawLaneEnd(lx, L.k, L.k == 0 ? sweepU : L.swU, LaneLift(L), true); if (std::abs(L.k) <= 2) DrawPins(L.pins, lx, false, L.k == 0 && hero.on, LaneLift(L)); if (L.ball.on && std::abs(L.k) <= 2) DrawBall(L.ball, lx, L.k == 0 ? P(cur).color : L.ballCol, false); }
+      for (auto& L : lanes) { float lx = LaneX(L.k); DrawLaneEnd(lx, L.cy, false); if (std::abs(L.k) <= 2) DrawPins(L.pins, lx, false, L.k == 0 && hero.on, L.cy.PinsUp()); if (L.ball.on && std::abs(L.k) <= 2) DrawBall(L.ball, lx, L.k == 0 ? P(cur).color : L.ballCol, false); }
       if (phase == "aim") { Ball b; b.x = bxw; b.z = 0.35f; b.y = BALL_R; DrawBall(b, 0, P(cur).color, false); }
       lit.Draw(prim.sphere, TRS({ 0, 4.5f, 8.5f }, { 0, time * 0.4f, 0 }, { 0.9f, 0.9f, 0.9f }), Hex(0xe4e8f4));
       DrawGlow();
@@ -826,7 +872,7 @@ struct Bowling : Classic {
     lit.noRec = true; DrawHall(WHITE);   // the alley around you is a backdrop: it doesn't need to cast shadows
     lit.Draw(prim.cyl, TRS({ 0, 4.95f, 8.5f }, { 0, 0, 0 }, { 0.04f, 0.8f, 0.04f }), Hex(0x555566)); lit.Draw(prim.sphere, TRS({ 0, 4.5f, 8.5f }, { 0, time * 0.4f, 0 }, { 0.9f, 0.9f, 0.9f }), Hex(0xe4e8f4));   // the mirror ball
     if (phase == "intro") DrawSeating();   // the seats behind the approach are only in view during the flyover
-    for (auto& L : lanes) { float lx = LaneX(L.k); lit.noRec = L.k != 0; DrawPins(L.pins, lx, L.k == 0, L.k == 0 && hero.on, LaneLift(L)); if (L.k != 0 && L.ball.on) DrawBall(L.ball, lx, L.ballCol, false); }
+    for (auto& L : lanes) { float lx = LaneX(L.k); lit.noRec = L.k != 0; DrawPins(L.pins, lx, L.k == 0, L.k == 0 && hero.on, L.cy.PinsUp()); if (L.k != 0 && L.ball.on) DrawBall(L.ball, lx, L.ballCol, false); }
     lit.noRec = false;
     // your ball: on the foul line while you line it up, in the bowler's hand while they walk up, then rolling
     Color bc = P(cur).color;
@@ -864,7 +910,7 @@ struct Bowling : Classic {
       UI::Box({ 1340, 24, 236, 46 }, 23, Hex(0x0b1020, 190)); DrawCircle(1368, 47, 8, Bump() ? Hex(0xffd43b) : Hex(0x6b7280));
       Text(1462, 48, 24, Bump() ? WHITE : Hex(0xaab2c5), Bump() ? "BUMPERS ON" : "BUMPERS OFF", 0, TS_DISPLAY | TS_SHADOW);
     }
-    if (phase == "aim" && !hideHud) Hint(P(cur).bot ? P(cur).name + " is aiming…" : P(cur).name + ": slide the ball, flick it up, curve the flick for a hook!", P(cur).color);
+    if (phase == "aim" && !hideHud) Hint(P(cur).bot ? P(cur).name + " is aiming…" : P(cur).name + ": slide the ball, flick it up, curl the end of the flick to spin it!", P(cur).color);
     if (fadeA > 0.001f) DrawRectangle(0, 0, W, H, Fade(BLACK, Clamp(fadeA, 0.f, 1.f)));   // the black of the intro (and a quick dip when the view cuts back to your eyes)
   }
   // the broadcast graphics of the intro: cinema bars, the line-up, the title

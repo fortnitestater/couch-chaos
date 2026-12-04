@@ -772,6 +772,7 @@ EMSCRIPTEN_KEEPALIVE void cc_dbg(int m) {
   if (m >= 50 && m < 60) { if (game) game->DebugShot(m - 50); return; }
   if (m >= 60 && m < 90) { g_racketAxis = m - 60; return; }
   if (m == 999) { g_galPage = -1; return; }
+  if (m >= 1500 && m < 1600) { g_dbg = m; return; }   // debug: game test commands (e.g. air hockey test shots 1550+k)
   if (m >= 1000 && m < 1500) { g_galPage = (m - 1000) / 100; g_galT = ((m - 1000) % 100) / 100.f; return; }
   if (m >= 100) g_post = m - 100; else g_dbg = m; }
 static float ClampRS(float rs) { return rs < 1 ? 1 : rs > 2 ? 2 : rs; }
